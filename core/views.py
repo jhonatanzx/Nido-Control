@@ -54,7 +54,7 @@ def dibujar_encabezado_reporte(canvas, _document, image_y=None):
     canvas.saveState()
     image_size = 52
     if image_y is None:
-        image_y = A4[1] - 126
+        image_y = A4[1] - 90
     image_paths = (
         settings.BASE_DIR / 'static' / 'images' / 'encabezado-bebes.png',
         settings.BASE_DIR / 'static' / 'images' / 'encabezado-movil.png',
@@ -69,11 +69,57 @@ def dibujar_encabezado_reporte(canvas, _document, image_y=None):
             preserveAspectRatio=True,
             anchor='c',
         )
+    logo_size = 72
+    canvas.drawImage(
+        str(settings.BASE_DIR / 'static' / 'images' / 'logo-pecositos.png'),
+        (A4[0] - logo_size) / 2,
+        image_y,
+        width=logo_size,
+        height=logo_size,
+        preserveAspectRatio=True,
+        anchor='c',
+        mask='auto',
+    )
     canvas.restoreState()
 
 
 def dibujar_encabezado_reporte_detallado(canvas, document):
     dibujar_encabezado_reporte(canvas, document, image_y=A4[1] - 88)
+
+
+def crear_tabla_pdf(encabezados, filas, anchos):
+    styles = getSampleStyleSheet()
+    estilo_encabezado = ParagraphStyle(
+        'ReporteTablaEncabezado',
+        parent=styles['BodyText'],
+        fontName='Helvetica-Bold',
+        fontSize=8,
+        leading=10,
+        alignment=1,
+        textColor=colors.white,
+        wordWrap='CJK',
+        splitLongWords=1,
+    )
+    estilo_celda = ParagraphStyle(
+        'ReporteTablaCelda',
+        parent=styles['BodyText'],
+        fontName='Helvetica',
+        fontSize=8,
+        leading=10,
+        wordWrap='CJK',
+        splitLongWords=1,
+    )
+
+    def celda(valor, estilo):
+        return Paragraph(escape('' if valor is None else str(valor)), estilo)
+
+    data = [[celda(valor, estilo_encabezado) for valor in encabezados]]
+    data.extend([[celda(valor, estilo_celda) for valor in fila] for fila in filas])
+    return Table(data, colWidths=anchos, repeatRows=1)
+
+
+def hora_generacion_reporte():
+    return timezone.localtime().strftime('%H:%M')
 
 
 def ensure_default_aulas():
@@ -92,33 +138,45 @@ def ensure_default_aulas():
             aula.save()
 
 
-def apoderado_con_dni_invalido(datos, cantidad=2):
-    for index in range(1, cantidad + 1):
-        campos = {
+def validar_datos_apoderados(datos, permitir_alias_primer_apoderado=False):
+    campos = ('nombres', 'parentesco', 'documento', 'telefono', 'correo', 'direccion')
+    entradas = []
+    errores = []
+
+    for index in (1, 2, 3):
+        apoderado = {
             campo: datos.get(f'apoderado_{index}_{campo}', '').strip()
-            for campo in ['nombres', 'parentesco', 'documento', 'telefono', 'correo', 'direccion']
+            for campo in campos
         }
 
-        if index == 1 and not any(campos.values()):
-            campos = {
+        if index == 1 and permitir_alias_primer_apoderado and not any(apoderado.values()):
+            apoderado = {
                 campo: datos.get(f'apoderado_{campo}', '').strip()
-                for campo in ['nombres', 'parentesco', 'documento', 'telefono', 'correo', 'direccion']
+                for campo in campos
             }
 
-        if any(campos.values()) and not re.fullmatch(r'[0-9]{8}', campos['documento']):
-            return index
+        if index == 3 and not any(apoderado.values()):
+            continue
 
-    return None
+        faltantes = [campo for campo in campos if not apoderado[campo]]
+        if faltantes:
+            errores.append(f'Completa todos los campos del apoderado {index}.')
+            continue
 
+        if apoderado['parentesco'] not in dict(Apoderado.PARENTESCOS):
+            errores.append(f'Selecciona un parentesco válido para el apoderado {index}.')
+        if not re.fullmatch(r'[0-9]{8}', apoderado['documento']):
+            errores.append(f'El DNI del apoderado {index} debe contener exactamente 8 dígitos numéricos.')
+        if not re.fullmatch(r'[0-9]{9}', apoderado['telefono']):
+            errores.append(f'El teléfono del apoderado {index} debe contener exactamente 9 dígitos numéricos.')
+        try:
+            validate_email(apoderado['correo'])
+        except ValidationError:
+            errores.append(f'Ingresa un correo válido para el apoderado {index}.')
 
-def apoderado_con_telefono_invalido(datos, cantidad=2):
-    for index in range(1, cantidad + 1):
-        telefono = datos.get(f'apoderado_{index}_telefono', '').strip()
-        if index == 1 and not telefono:
-            telefono = datos.get('apoderado_telefono', '').strip()
-        if telefono and not re.fullmatch(r'[0-9]{9}', telefono):
-            return index
-    return None
+        entradas.append(apoderado)
+
+    return entradas, errores
 
 
 def fecha_nacimiento_invalida(valor):
@@ -610,7 +668,7 @@ def cambiar_estado_pago(request, nino_id):
         fecha_periodo = date.fromisoformat(f'{periodo}-01')
         if fecha_periodo.strftime('%Y-%m') != periodo or fecha_periodo.year > timezone.localdate().year:
             raise ValueError
-        fecha_corte = date(fecha_periodo.year, fecha_periodo.month, int(dia))
+        fecha_corte = date(fecha_periodo.year, fecha_perioda.month, int(dia))
     except ValueError:
         messages.error(request, 'Selecciona una fecha válida. No se permiten años posteriores al actual.')
         return redirect('lista_pagos')
@@ -697,7 +755,7 @@ def cambiar_estado_nino(request, nino_id):
 def registrar_nino(request):
     ensure_default_aulas()
     aulas = Aula.objects.all()
-    contexto = {'aulas': aulas, 'fecha_maxima': timezone.localdate().isoformat()}
+    contexto = {'aulas': aulas, 'fecha_maxima': timezone.localdate().isoformat(), 'fecha_minima': fecha_minima_nacimiento().isoformat()}
     if request.method == 'POST':
         nombres = request.POST.get('nombres', '').strip()
         apellidos = request.POST.get('apellidos', '').strip()
@@ -712,6 +770,9 @@ def registrar_nino(request):
         errores = []
         if fecha_nacimiento and fecha_nacimiento_invalida(fecha_nacimiento):
             errores.append('La fecha de nacimiento no puede ser posterior a la fecha actual.')
+        edad = edad_desde_fecha_nacimiento(fecha_nacimiento)
+        if edad is not None and edad > 5:
+            errores.append('La edad del niño no puede superar los 5 años.')
         if sexo and sexo not in dict(Nino.SEXOS):
             errores.append('Selecciona un sexo válido.')
         aula = aulas.filter(pk=aula_id).first() if aula_id else None
@@ -724,36 +785,11 @@ def registrar_nino(request):
             except ValidationError as error:
                 errores.extend(error.messages)
 
-        apoderado_entries = []
-        for index in (1, 2, 3):
-            apoderado_data = {
-                campo: request.POST.get(f'apoderado_{index}_{campo}', '').strip()
-                for campo in ('nombres', 'parentesco', 'documento', 'telefono', 'correo', 'direccion')
-            }
-            if index == 1 and not any(apoderado_data.values()):
-                apoderado_data = {
-                    campo: request.POST.get(f'apoderado_{campo}', '').strip()
-                    for campo in ('nombres', 'parentesco', 'documento', 'telefono', 'correo', 'direccion')
-                }
-
-            if not any(apoderado_data.values()):
-                continue
-
-            if (
-                apoderado_data['parentesco']
-                and apoderado_data['parentesco'] not in dict(Apoderado.PARENTESCOS)
-            ):
-                errores.append(f'Selecciona un parentesco válido para el apoderado {index}.')
-            if apoderado_data['documento'] and not re.fullmatch(r'[0-9]{8}', apoderado_data['documento']):
-                errores.append(f'El DNI del apoderado {index} debe contener exactamente 8 dígitos numéricos.')
-            if apoderado_data['telefono'] and not re.fullmatch(r'[0-9]{9}', apoderado_data['telefono']):
-                errores.append(f'El teléfono del apoderado {index} debe contener exactamente 9 dígitos numéricos.')
-            if apoderado_data['correo']:
-                try:
-                    validate_email(apoderado_data['correo'])
-                except ValidationError:
-                    errores.append(f'Ingresa un correo válido para el apoderado {index}.')
-            apoderado_entries.append(apoderado_data)
+        apoderado_entries, errores_apoderados = validar_datos_apoderados(
+            request.POST,
+            permitir_alias_primer_apoderado=True,
+        )
+        errores.extend(errores_apoderados)
 
         if errores:
             for error in errores:
@@ -845,42 +881,38 @@ def editar_nino(request, nino_id):
                     'aulas': aulas,
                     'apoderados': apoderados,
                     'fecha_maxima': timezone.localdate().isoformat(),
+                    'fecha_minima': fecha_minima_nacimiento().isoformat(),
                 },
             )
 
-        apoderado_invalido = apoderado_con_dni_invalido(request.POST, cantidad=3)
-        if apoderado_invalido:
-            messages.error(
-                request,
-                f'El DNI del apoderado {apoderado_invalido} debe contener exactamente 8 dígitos numéricos.',
-            )
-            aulas = Aula.objects.all()
+        edad = edad_desde_fecha_nacimiento(fecha_nacimiento)
+        if edad is not None and edad > 5:
+            messages.error(request, 'La edad del niño no puede superar los 5 años.')
             return render(
                 request,
                 'core/ninos/editar.html',
                 {
                     'nino': nino,
-                    'aulas': aulas,
+                    'aulas': Aula.objects.all(),
                     'apoderados': apoderados,
                     'fecha_maxima': timezone.localdate().isoformat(),
+                    'fecha_minima': fecha_minima_nacimiento().isoformat(),
                 },
             )
 
-        telefono_invalido = apoderado_con_telefono_invalido(request.POST, cantidad=3)
-        if telefono_invalido:
-            messages.error(
-                request,
-                f'El teléfono del apoderado {telefono_invalido} debe contener exactamente 9 dígitos numéricos.',
-            )
-            aulas = Aula.objects.all()
+        _, errores_apoderados = validar_datos_apoderados(request.POST)
+        if errores_apoderados:
+            for error in errores_apoderados:
+                messages.error(request, error)
             return render(
                 request,
                 'core/ninos/editar.html',
                 {
                     'nino': nino,
-                    'aulas': aulas,
+                    'aulas': Aula.objects.all(),
                     'apoderados': apoderados,
                     'fecha_maxima': timezone.localdate().isoformat(),
+                    'fecha_minima': fecha_minima_nacimiento().isoformat(),
                 },
             )
 
@@ -913,10 +945,6 @@ def editar_nino(request, nino_id):
             if not any([nombres, parentesco, documento, telefono, correo, direccion]):
                 continue
 
-            if not (nombres and parentesco and documento and telefono):
-                messages.warning(request, f'Faltan datos obligatorios para el apoderado {index}.')
-                continue
-
             apoderado = apoderados[index - 1] if index - 1 < len(apoderados) else None
             if apoderado is None:
                 apoderado = Apoderado(nino=nino)
@@ -943,11 +971,12 @@ def editar_nino(request, nino_id):
             'aulas': aulas,
             'apoderados': apoderados,
             'fecha_maxima': timezone.localdate().isoformat(),
+            'fecha_minima': fecha_minima_nacimiento().isoformat(),
         },
     )
 
 @login_required
-@cuidadora_required
+@admin_required
 def asistencia_hoy(request):
     hoy = timezone.localdate()
     es_admin = es_administrador(request.user)
@@ -1574,31 +1603,19 @@ def reporte_pagos(request):
         )
     ).order_by('apellidos', 'nombres')
 
+    for nino in ninos:
+        nino.pago_del_mes = nino.pagos_del_mes[0] if nino.pagos_del_mes else None
+        nino.esta_al_dia = bool(
+            nino.pago_del_mes
+            and nino.pago_del_mes.estado == 'pagado'
+        )
+
     styles = getSampleStyleSheet()
-    header_cell_style = ParagraphStyle(
-        'PaymentReportHeaderCell',
-        parent=styles['BodyText'],
-        fontName='Helvetica-Bold',
-        fontSize=8,
-        leading=9,
-        textColor=colors.white,
-        alignment=1,
-        wordWrap='CJK',
-        splitLongWords=1,
-    )
-    body_cell_style = ParagraphStyle(
-        'PaymentReportBodyCell',
-        parent=styles['BodyText'],
-        fontSize=8,
-        leading=10,
-        wordWrap='CJK',
-        splitLongWords=1,
-    )
     encabezados = [
         'Niño', 'Aula', 'Periodo de pago', 'Fecha de inicio',
         'Fecha de término', 'Fecha de pago', 'Estado',
     ]
-    data = [[Paragraph(escape(text), header_cell_style) for text in encabezados]]
+    filas = []
     estados = []
     for nino in ninos:
         pago = nino.pagos_del_mes[0] if nino.pagos_del_mes else None
@@ -1616,10 +1633,7 @@ def reporte_pagos(request):
             pago.fecha_pago.strftime('%d/%m/%Y') if pago and pago.fecha_pago else '—',
             'Al día' if al_dia else 'Debe',
         ]
-        data.append([
-            Paragraph(escape(str(valor)), body_cell_style)
-            for valor in valores
-        ])
+        filas.append(valores)
 
     buffer = BytesIO()
     doc = SimpleDocTemplate(
@@ -1633,6 +1647,7 @@ def reporte_pagos(request):
     title_style = ParagraphStyle(
         'PaymentReportTitle',
         parent=styles['Heading1'],
+        fontName='Helvetica-Bold',
         fontSize=18,
         textColor=colors.HexColor('#24476B'),
         alignment=1,
@@ -1640,7 +1655,10 @@ def reporte_pagos(request):
     )
     elements = [
         Paragraph('Reporte de pagos', title_style),
-        Paragraph(f'Mes: {etiqueta_mes}', styles['Normal']),
+        Paragraph(
+            f'Mes: {etiqueta_mes} · Hora: {hora_generacion_reporte()}',
+            styles['Normal'],
+        ),
         Paragraph(f'Estado actualizado al: {fecha_corte.strftime("%d/%m/%Y")}', styles['Normal']),
         Paragraph(f'Aula: {escape(aula_nombre)}', styles['Normal']),
         Spacer(1, 8),
@@ -1651,10 +1669,10 @@ def reporte_pagos(request):
         Spacer(1, 12),
     ]
 
-    table = Table(
-        data,
-        colWidths=[94, 66, 74, 72, 72, 72, 73],
-        repeatRows=1,
+    table = crear_tabla_pdf(
+        encabezados,
+        filas,
+        [94, 66, 74, 72, 72, 72, 73],
     )
     table_styles = [
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#315F83')),
@@ -1712,10 +1730,12 @@ def reporte_estudiantes(request):
     doc = SimpleDocTemplate(buffer, pagesize=A4, rightMargin=36, leftMargin=36, topMargin=125, bottomMargin=36)
     elements = []
     styles = getSampleStyleSheet()
+    hora_generacion = hora_generacion_reporte()
     title_style = ParagraphStyle(
         'StudentReportTitle',
         parent=styles['Title'],
-        fontSize=17,
+        fontName='Helvetica-Bold',
+        fontSize=18,
         leading=21,
         textColor=colors.HexColor('#24476B'),
         spaceAfter=4,
@@ -1723,33 +1743,30 @@ def reporte_estudiantes(request):
     subtitle_style = ParagraphStyle(
         'StudentReportSubtitle',
         parent=styles['Normal'],
-        fontSize=9,
+        fontName='Helvetica',
+        fontSize=10,
         textColor=colors.HexColor('#60758A'),
     )
     section_style = ParagraphStyle(
         'StudentReportSection',
         parent=styles['Heading3'],
+        fontName='Helvetica-Bold',
         fontSize=11,
         leading=14,
         textColor=colors.HexColor('#315F83'),
         spaceBefore=2,
         spaceAfter=6,
     )
-    cell_style = ParagraphStyle('StudentReportCell', parent=styles['BodyText'], fontSize=8, leading=10)
-    header_cell_style = ParagraphStyle(
-        'StudentReportHeaderCell',
-        parent=cell_style,
-        textColor=colors.white,
-        fontName='Helvetica-Bold',
+    summary_style = ParagraphStyle(
+        'StudentReportSummary',
+        parent=styles['BodyText'],
+        fontName='Helvetica',
+        fontSize=8,
+        leading=10,
     )
 
-    def paragraph(value):
-        return Paragraph(escape(str(value or '--')), cell_style)
-
     def add_table(headers, rows, widths):
-        data = [[Paragraph(escape(header), header_cell_style) for header in headers]]
-        data.extend([[paragraph(value) for value in row] for row in rows])
-        table = Table(data, colWidths=widths, repeatRows=1, hAlign='LEFT')
+        table = crear_tabla_pdf(headers, rows, widths)
         table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#568FC2')),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#F3F8FC')]),
@@ -1782,7 +1799,8 @@ def reporte_estudiantes(request):
                     Paragraph('Reporte detallado por estudiante', title_style),
                     Paragraph(
                         f'Ficha mensual · {etiqueta_mes} · '
-                        f'{fecha_inicio.strftime("%d/%m/%Y")} al {fecha_fin.strftime("%d/%m/%Y")}',
+                        f'{fecha_inicio.strftime("%d/%m/%Y")} al {fecha_fin.strftime("%d/%m/%Y")} · '
+                        f'Hora: {hora_generacion}',
                         subtitle_style,
                     ),
                 ],
@@ -1808,11 +1826,11 @@ def reporte_estudiantes(request):
                     f'Aula: {escape(nino.aula.nombre if nino.aula else "Sin aula")} '
                     f' · Edad: {f"{nino.edad} años" if nino.edad is not None else "Sin dato"}'
                     f' · Nacimiento: {nino.fecha_nacimiento.strftime("%d/%m/%Y") if nino.fecha_nacimiento else "Sin dato"}',
-                    styles['BodyText'],
+                    summary_style,
                 ),
                 Paragraph(
                     f'<b>{total_presentes}</b> presentes<br/><b>{total_ausentes}</b> ausencias',
-                    styles['BodyText'],
+                    summary_style,
                 ),
             ]],
             colWidths=[390, 133],
@@ -1839,7 +1857,7 @@ def reporte_estudiantes(request):
                 asistencia.hora_salida.strftime('%I:%M %p') if asistencia.hora_salida else '--:--',
                 asistencia.motivo_ausencia,
             ] for asistencia in asistencias] or [['Sin registros', '', '', '', '']],
-            [65, 75, 55, 55, 283],
+            [65, 75, 55, 55, 273],
         )
 
         elements.append(Spacer(1, 14))
@@ -1906,6 +1924,7 @@ def reporte_asistencia(request):
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
+        fontName='Helvetica-Bold',
         fontSize=18,
         textColor=colors.HexColor('#4A90D9'),
         spaceAfter=30,
@@ -1913,13 +1932,17 @@ def reporte_asistencia(request):
     )
     
     elements.append(Paragraph("Reporte de Asistencia", title_style))
-    elements.append(Paragraph(f"Mes: {etiqueta_mes}", styles['Normal']))
+    elements.append(Paragraph(
+        f"Mes: {etiqueta_mes} · Hora: {hora_generacion_reporte()}",
+        styles['Normal'],
+    ))
     elements.append(Paragraph(f"Alumno: {escape(alumno_nombre)}", styles['Normal']))
     elements.append(Spacer(1, 20))
     
-    data = [['Fecha', 'Niño', 'Aula', 'Estado', 'Ingreso', 'Salida']]
+    encabezados = ['Fecha', 'Niño', 'Aula', 'Estado', 'Ingreso', 'Salida']
+    filas = []
     for a in asistencias:
-        data.append([
+        filas.append([
             a.fecha.strftime('%d/%m/%Y'),
             a.nino.nombre_completo,
             a.nino.aula.nombre if a.nino.aula else 'Sin aula',
@@ -1928,16 +1951,22 @@ def reporte_asistencia(request):
             a.hora_salida.strftime('%I:%M %p') if a.hora_salida else '--:--',
         ])
     
-    if len(data) > 1:
-        table = Table(data)
+    if filas:
+        table = crear_tabla_pdf(
+            encabezados,
+            filas,
+            [52, 120, 95, 55, 64, 65],
+        )
         table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#4A90D9')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, 0), 12),
-            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#CBD5E1')),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ]))
         elements.append(table)
     else:
@@ -1975,6 +2004,7 @@ def reporte_incidencias(request):
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
+        fontName='Helvetica-Bold',
         fontSize=18,
         textColor=colors.HexColor('#4A90D9'),
         spaceAfter=30,
@@ -1982,28 +2012,41 @@ def reporte_incidencias(request):
     )
     
     elements.append(Paragraph("Reporte de Incidencias", title_style))
-    elements.append(Paragraph(f"Mes: {etiqueta_mes}", styles['Normal']))
+    elements.append(Paragraph(
+        f"Mes: {etiqueta_mes} · Hora: {hora_generacion_reporte()}",
+        styles['Normal'],
+    ))
     elements.append(Paragraph(f"Alumno: {escape(alumno_nombre)}", styles['Normal']))
     elements.append(Spacer(1, 20))
     
-    data = [['Niño', 'Tipo', 'Fecha', 'Descripción', 'Estado']]
+    encabezados = ['Niño', 'Tipo', 'Fecha', 'Descripción', 'Estado', 'Apoderado informado']
+    filas = []
     for i in incidencias:
-        data.append([
+        filas.append([
             i.nino.nombre_completo,
             i.get_tipo_display(),
             i.fecha.strftime('%d/%m/%Y'),
             i.descripcion[:40] + '...' if len(i.descripcion) > 40 else i.descripcion,
             i.get_estado_display(),
+            'Sí' if i.comunicacion_apoderado else 'No',
         ])
     
-    if len(data) > 1:
-        table = Table(data)
+    if filas:
+        table = crear_tabla_pdf(
+            encabezados,
+            filas,
+            [82, 61, 50, 105, 62, 91],
+        )
         table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#FF6B6B')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#CBD5E1')),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ]))
         elements.append(table)
     else:
@@ -2039,6 +2082,7 @@ def reporte_bitacora(request):
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
+        fontName='Helvetica-Bold',
         fontSize=18,
         textColor=colors.HexColor('#4A90D9'),
         spaceAfter=30,
@@ -2046,13 +2090,17 @@ def reporte_bitacora(request):
     )
     
     elements.append(Paragraph("Reporte de Bitácora", title_style))
-    elements.append(Paragraph(f"Mes: {etiqueta_mes}", styles['Normal']))
+    elements.append(Paragraph(
+        f"Mes: {etiqueta_mes} · Hora: {hora_generacion_reporte()}",
+        styles['Normal'],
+    ))
     elements.append(Paragraph(f"Alumno: {escape(alumno_nombre)}", styles['Normal']))
     elements.append(Spacer(1, 20))
     
-    data = [['Fecha', 'Alumno', 'Alimentación', 'Descanso', 'Estado Ánimo']]
+    encabezados = ['Fecha', 'Alumno', 'Alimentación', 'Descanso', 'Estado Ánimo']
+    filas = []
     for b in bitacoras:
-        data.append([
+        filas.append([
             b.fecha.strftime('%d/%m/%Y'),
             b.nino.nombre_completo,
             b.alimentacion[:30] if b.alimentacion else '--',
@@ -2060,14 +2108,22 @@ def reporte_bitacora(request):
             b.get_estado_animo_display() if b.estado_animo else '--',
         ])
     
-    if len(data) > 1:
-        table = Table(data)
+    if filas:
+        table = crear_tabla_pdf(
+            encabezados,
+            filas,
+            [52, 100, 105, 78, 116],
+        )
         table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#4facfe')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#CBD5E1')),
+            ('LEFTPADDING', (0, 0), (-1, -1), 4),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ('TOPPADDING', (0, 0), (-1, -1), 5),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
         ]))
         elements.append(table)
     else:
@@ -2325,7 +2381,7 @@ def crear_usuario(request):
         telefono = request.POST.get('telefono', '').strip()
         aula_id = request.POST.get('aula', '').strip()
 
-        if not all((username, email, password.strip(), rol, telefono)):
+        if not all((username, email, password.strip(), rol, telefono, aula_id)):
             messages.error(request, 'Por favor completa todos los campos obligatorios.')
             return redirect('lista_usuarios')
 
@@ -2527,3 +2583,26 @@ def cambiar_password(request):
             return redirect('login')
     
     return render(request, 'core/configuracion/cambiar_password.html')
+
+
+def edad_desde_fecha_nacimiento(valor):
+    try:
+        nacimiento = date.fromisoformat(valor) if isinstance(valor, str) else valor
+    except (TypeError, ValueError):
+        return None
+
+    hoy = timezone.localdate()
+    if nacimiento > hoy:
+        return None
+
+    return hoy.year - nacimiento.year - (
+        (hoy.month, hoy.day) < (nacimiento.month, nacimiento.day)
+    )
+
+
+def fecha_minima_nacimiento(edad_maxima=5):
+    hoy = timezone.localdate()
+    try:
+        return hoy.replace(year=hoy.year - edad_maxima)
+    except ValueError:
+        return hoy.replace(year=hoy.year - edad_maxima, day=28)

@@ -11,7 +11,7 @@
                 <i class="bi bi-pencil"></i> Editar Niño
             </div>
             <div class="card-body">
-                <form method="post" enctype="multipart/form-data">
+                <form id="formulario-nino" method="post" enctype="multipart/form-data">
                     {% csrf_token %}
 
                     <div class="row">
@@ -28,7 +28,10 @@
                     <div class="row">
                         <div class="col-md-6 mb-3">
                             <label for="id_fecha_nacimiento" class="form-label">Fecha de Nacimiento</label>
-                            <input type="date" class="form-control" id="id_fecha_nacimiento" name="fecha_nacimiento" value="{{ nino.fecha_nacimiento|date:'Y-m-d' }}" max="{{ fecha_maxima }}" required>
+                            <input type="date" class="form-control" id="id_fecha_nacimiento" name="fecha_nacimiento" value="{{ nino.fecha_nacimiento|date:'Y-m-d' }}" min="{{ fecha_minima }}" max="{{ fecha_maxima }}" required>
+                            <div id="advertencia-edad-nino" class="text-danger small mt-1 d-none" role="alert">
+                                La edad del niño no puede superar los 5 años.
+                            </div>
                         </div>
                         <div class="col-md-6 mb-3">
                             <label for="id_sexo" class="form-label">Sexo</label>
@@ -51,17 +54,17 @@
 
                     <div class="mb-3">
                         <label for="id_alergias" class="form-label">Alergias</label>
-                        <textarea class="form-control" id="id_alergias" name="alergias" rows="2">{{ nino.alergias }}</textarea>
+                        <textarea class="form-control" id="id_alergias" name="alergias" rows="2" placeholder="Ej.: leche, huevo, maní o frutos secos...">{{ nino.alergias }}</textarea>
                     </div>
 
                     <div class="mb-3">
                         <label for="id_restricciones" class="form-label">Restricciones Alimentarias</label>
-                        <textarea class="form-control" id="id_restricciones" name="restricciones" rows="2">{{ nino.restricciones }}</textarea>
+                        <textarea class="form-control" id="id_restricciones" name="restricciones" rows="2" placeholder="Ej.: sin lactosa, sin gluten, vegetariana...">{{ nino.restricciones }}</textarea>
                     </div>
 
                     <div class="mb-3">
                         <label for="id_informacion_medica" class="form-label">Información Médica</label>
-                        <textarea class="form-control" id="id_informacion_medica" name="informacion_medica" rows="2">{{ nino.informacion_medica }}</textarea>
+                        <textarea class="form-control" id="id_informacion_medica" name="informacion_medica" rows="2" placeholder="Ej.: asma, epilepsia, diabetes, afección cardíaca...">{{ nino.informacion_medica }}</textarea>
                     </div>
 
                     {% with apoderado_1=apoderados.0|default:'' apoderado_2=apoderados.1|default:'' apoderado_3=apoderados.2|default:'' %}
@@ -71,11 +74,11 @@
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_1_nombres" class="form-label">Nombres y apellidos</label>
-                                <input type="text" class="form-control" id="id_apoderado_1_nombres" name="apoderado_1_nombres" value="{{ apoderado_1.nombres|default:'' }}">
+                                <input type="text" class="form-control" id="id_apoderado_1_nombres" name="apoderado_1_nombres" value="{{ apoderado_1.nombres|default:'' }}" required>
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_1_parentesco" class="form-label">Parentesco</label>
-                                <select class="form-control" id="id_apoderado_1_parentesco" name="apoderado_1_parentesco">
+                                <select class="form-control" id="id_apoderado_1_parentesco" name="apoderado_1_parentesco" required>
                                     <option value="">Seleccione</option>
                                     <option value="padre" {% if apoderado_1.parentesco == 'padre' %}selected{% endif %}>Padre/Madre</option>
                                     <option value="abuelo" {% if apoderado_1.parentesco == 'abuelo' %}selected{% endif %}>Abuelo/Abuela</option>
@@ -89,22 +92,22 @@
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_1_documento" class="form-label">DNI (8 dígitos)</label>
-                                <input type="text" class="form-control" id="id_apoderado_1_documento" name="apoderado_1_documento" value="{{ apoderado_1.documento|default:'' }}" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" title="Ingrese exactamente 8 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 8)">
+                                <input type="text" class="form-control" id="id_apoderado_1_documento" name="apoderado_1_documento" value="{{ apoderado_1.documento|default:'' }}" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" title="Ingrese exactamente 8 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 8)" required>
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_1_telefono" class="form-label">Teléfono</label>
-                                <input type="text" class="form-control" id="id_apoderado_1_telefono" name="apoderado_1_telefono" value="{{ apoderado_1.telefono|default:'' }}" inputmode="numeric" pattern="[0-9]{9}" minlength="9" maxlength="9" title="Ingrese exactamente 9 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 9)">
+                                <input type="text" class="form-control" id="id_apoderado_1_telefono" name="apoderado_1_telefono" value="{{ apoderado_1.telefono|default:'' }}" inputmode="numeric" pattern="[0-9]{9}" minlength="9" maxlength="9" title="Ingrese exactamente 9 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 9)" required>
                             </div>
                         </div>
 
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_1_correo" class="form-label">Correo</label>
-                                <input type="email" class="form-control" id="id_apoderado_1_correo" name="apoderado_1_correo" value="{{ apoderado_1.correo|default:'' }}">
+                                <input type="email" class="form-control" id="id_apoderado_1_correo" name="apoderado_1_correo" value="{{ apoderado_1.correo|default:'' }}" required>
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_1_direccion" class="form-label">Dirección</label>
-                                <input type="text" class="form-control" id="id_apoderado_1_direccion" name="apoderado_1_direccion" value="{{ apoderado_1.direccion|default:'' }}">
+                                <input type="text" class="form-control" id="id_apoderado_1_direccion" name="apoderado_1_direccion" value="{{ apoderado_1.direccion|default:'' }}" required>
                             </div>
                         </div>
                     </div>
@@ -114,11 +117,11 @@
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_2_nombres" class="form-label">Nombres y apellidos</label>
-                                <input type="text" class="form-control" id="id_apoderado_2_nombres" name="apoderado_2_nombres" value="{{ apoderado_2.nombres|default:'' }}">
+                                <input type="text" class="form-control" id="id_apoderado_2_nombres" name="apoderado_2_nombres" value="{{ apoderado_2.nombres|default:'' }}" required>
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_2_parentesco" class="form-label">Parentesco</label>
-                                <select class="form-control" id="id_apoderado_2_parentesco" name="apoderado_2_parentesco">
+                                <select class="form-control" id="id_apoderado_2_parentesco" name="apoderado_2_parentesco" required>
                                     <option value="">Seleccione</option>
                                     <option value="padre" {% if apoderado_2.parentesco == 'padre' %}selected{% endif %}>Padre/Madre</option>
                                     <option value="abuelo" {% if apoderado_2.parentesco == 'abuelo' %}selected{% endif %}>Abuelo/Abuela</option>
@@ -132,22 +135,22 @@
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_2_documento" class="form-label">DNI (8 dígitos)</label>
-                                <input type="text" class="form-control" id="id_apoderado_2_documento" name="apoderado_2_documento" value="{{ apoderado_2.documento|default:'' }}" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" title="Ingrese exactamente 8 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 8)">
+                                <input type="text" class="form-control" id="id_apoderado_2_documento" name="apoderado_2_documento" value="{{ apoderado_2.documento|default:'' }}" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" title="Ingrese exactamente 8 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 8)" required>
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_2_telefono" class="form-label">Teléfono</label>
-                                <input type="text" class="form-control" id="id_apoderado_2_telefono" name="apoderado_2_telefono" value="{{ apoderado_2.telefono|default:'' }}" inputmode="numeric" pattern="[0-9]{9}" minlength="9" maxlength="9" title="Ingrese exactamente 9 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 9)">
+                                <input type="text" class="form-control" id="id_apoderado_2_telefono" name="apoderado_2_telefono" value="{{ apoderado_2.telefono|default:'' }}" inputmode="numeric" pattern="[0-9]{9}" minlength="9" maxlength="9" title="Ingrese exactamente 9 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 9)" required>
                             </div>
                         </div>
 
                         <div class="row">
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_2_correo" class="form-label">Correo</label>
-                                <input type="email" class="form-control" id="id_apoderado_2_correo" name="apoderado_2_correo" value="{{ apoderado_2.correo|default:'' }}">
+                                <input type="email" class="form-control" id="id_apoderado_2_correo" name="apoderado_2_correo" value="{{ apoderado_2.correo|default:'' }}" required>
                             </div>
                             <div class="col-md-6 mb-3">
                                 <label for="id_apoderado_2_direccion" class="form-label">Dirección</label>
-                                <input type="text" class="form-control" id="id_apoderado_2_direccion" name="apoderado_2_direccion" value="{{ apoderado_2.direccion|default:'' }}">
+                                <input type="text" class="form-control" id="id_apoderado_2_direccion" name="apoderado_2_direccion" value="{{ apoderado_2.direccion|default:'' }}" required>
                             </div>
                         </div>
                     </div>
@@ -214,7 +217,7 @@
                         <button type="submit" class="btn btn-primary">
                             <i class="bi bi-save"></i> Guardar cambios
                         </button>
-                        <a href="{% url 'detalle_nino' nino.id %}" class="btn btn-secondary">
+                        <a id="cancelar-formulario-nino" href="{% url 'detalle_nino' nino.id %}" class="btn btn-secondary">
                             <i class="bi bi-arrow-left"></i> Cancelar
                         </a>
                     </div>
@@ -223,4 +226,34 @@
         </div>
     </div>
 </div>
+
+<script>
+(function () {
+    const fecha = document.getElementById('id_fecha_nacimiento');
+    const advertencia = document.getElementById('advertencia-edad-nino');
+
+    function validarEdad() {
+        if (!fecha.value) {
+            advertencia.classList.add('d-none');
+            fecha.setCustomValidity('');
+            return;
+        }
+
+        const nacimiento = new Date(fecha.value + 'T00:00:00');
+        const hoy = new Date();
+        let edad = hoy.getFullYear() - nacimiento.getFullYear();
+        const mesPendiente = hoy.getMonth() - nacimiento.getMonth();
+        if (mesPendiente < 0 || (mesPendiente === 0 && hoy.getDate() < nacimiento.getDate())) edad--;
+
+        const excedeLimite = edad > 5;
+        advertencia.classList.toggle('d-none', !excedeLimite);
+        fecha.setCustomValidity(excedeLimite ? 'La edad del niño no puede superar los 5 años.' : '');
+    }
+
+    fecha.addEventListener('change', validarEdad);
+    fecha.addEventListener('input', validarEdad);
+    validarEdad();
+})();
+</script>
+{% include 'core/ninos/_validacion_apoderados.html' %}
 {% endblock %}

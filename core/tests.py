@@ -28,8 +28,24 @@ class ReportHeaderTests(TestCase):
         dibujar_encabezado_reporte_detallado(canvas, None)
 
         image_bottoms = [call.args[2] for call in canvas.drawImage.call_args_list]
-        self.assertEqual(len(image_bottoms), 2)
+        self.assertEqual(len(image_bottoms), 3)
         self.assertTrue(all(image_bottom > A4[1] - 125 for image_bottom in image_bottoms))
+        logo_call = canvas.drawImage.call_args_list[-1]
+        self.assertTrue(str(logo_call.args[0]).endswith('logo-pecositos.png'))
+        self.assertEqual(logo_call.kwargs['width'], 72)
+        self.assertEqual(logo_call.kwargs['height'], 72)
+
+    def test_pdf_table_keeps_predefined_column_widths_with_long_text(self):
+        from .views import crear_tabla_pdf
+
+        table = crear_tabla_pdf(
+            ['Nombre', 'Observación'],
+            [['Nombre muy largo', 'Texto extenso ' * 20]],
+            [120, 330],
+        )
+
+        self.assertEqual(table._argW, [120, 330])
+        self.assertEqual(table.repeatRows, 1)
 
 
 class MediaStoragePathTests(TestCase):
@@ -506,16 +522,8 @@ class NinoEditTests(TestCase):
             informacion_medica='Sin observaciones',
         )
 
-    def datos_nino_validos(self):
+    def datos_apoderados_validos(self):
         return {
-            'nombres': 'Luis',
-            'apellidos': 'Pérez',
-            'fecha_nacimiento': '2020-01-15',
-            'sexo': 'M',
-            'aula': str(self.aula.pk),
-            'alergias': 'Ninguna',
-            'restricciones': 'Ninguna',
-            'informacion_medica': 'Sin observaciones',
             'apoderado_1_nombres': 'Carlos Pérez',
             'apoderado_1_parentesco': 'padre',
             'apoderado_1_documento': '11111111',
@@ -528,6 +536,22 @@ class NinoEditTests(TestCase):
             'apoderado_2_telefono': '912345678',
             'apoderado_2_correo': 'maria@example.com',
             'apoderado_2_direccion': 'Calle 2',
+        }
+
+    def fecha_nacimiento_valida(self):
+        return (timezone.localdate() - timedelta(days=3 * 365)).isoformat()
+
+    def datos_nino_validos(self):
+        return {
+            'nombres': 'Luis',
+            'apellidos': 'Pérez',
+            'fecha_nacimiento': self.fecha_nacimiento_valida(),
+            'sexo': 'M',
+            'aula': str(self.aula.pk),
+            'alergias': 'Ninguna',
+            'restricciones': 'Ninguna',
+            'informacion_medica': 'Sin observaciones',
+            **self.datos_apoderados_validos(),
             'foto': imagen_subida('foto_nino.jpg', 'JPEG', 'blue'),
         }
 
@@ -580,6 +604,34 @@ class NinoEditTests(TestCase):
         self.assertContains(response, 'Editar Niño')
         self.assertContains(response, 'Ana')
         self.assertContains(response, 'García')
+        self.assertContains(response, 'name="apoderado_1_nombres" value="" required')
+        self.assertContains(response, 'name="apoderado_2_direccion" value="" required')
+        self.assertContains(response, 'beforeunload')
+        self.assertContains(response, 'cancelar-formulario-nino')
+
+    def test_sugerencias_medicas_aparecen_en_registro_y_edicion(self):
+        self.client.force_login(self.user)
+
+        for ruta in (
+            reverse('registrar_nino'),
+            reverse('editar_nino', args=[self.nino.id]),
+        ):
+            with self.subTest(ruta=ruta):
+                response = self.client.get(ruta)
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(
+                    response,
+                    'placeholder="Ej.: asma, epilepsia, diabetes, afección cardíaca..."',
+                )
+                self.assertContains(
+                    response,
+                    'placeholder="Ej.: leche, huevo, maní o frutos secos..."',
+                )
+                self.assertContains(
+                    response,
+                    'placeholder="Ej.: sin lactosa, sin gluten, vegetariana..."',
+                )
+                self.assertNotContains(response, 'data-sugerencia-campo')
 
     def test_pestana_ninos_se_resalta_en_todas_sus_pantallas(self):
         self.client.force_login(self.user)
@@ -605,12 +657,13 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana María',
                 'apellidos': 'Pérez García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
                 'aula': str(self.aula.id),
                 'alergias': 'Polen',
                 'restricciones': 'No tomar leche',
                 'informacion_medica': 'Revisar cada 6 meses',
+                **self.datos_apoderados_validos(),
             },
         )
 
@@ -622,6 +675,25 @@ class NinoEditTests(TestCase):
         self.assertEqual(self.nino.restricciones, 'No tomar leche')
         self.assertEqual(self.nino.informacion_medica, 'Revisar cada 6 meses')
 
+    def test_editar_nino_rechaza_si_faltan_apoderados_obligatorios(self):
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse('editar_nino', args=[self.nino.id]),
+            {
+                'nombres': 'Nombre que no debe guardarse',
+                'apellidos': 'García',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
+                'sexo': 'F',
+            },
+        )
+
+        self.nino.refresh_from_db()
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Completa todos los campos del apoderado 1.')
+        self.assertContains(response, 'Completa todos los campos del apoderado 2.')
+        self.assertEqual(self.nino.nombres, 'Ana')
+        self.assertFalse(self.nino.apoderados.exists())
+
     def test_editar_nino_rechaza_dni_con_letras_o_longitud_incorrecta(self):
         self.client.force_login(self.user)
 
@@ -630,8 +702,9 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Nombre que no debe guardarse',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
+                **self.datos_apoderados_validos(),
                 'apoderado_1_nombres': 'Carlos García',
                 'apoderado_1_parentesco': 'padre',
                 'apoderado_1_documento': '1234AB78',
@@ -726,12 +799,15 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana Editada',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
+                **self.datos_apoderados_validos(),
                 'apoderado_3_nombres': 'Luis García',
                 'apoderado_3_parentesco': 'abuelo',
                 'apoderado_3_documento': '33333333',
                 'apoderado_3_telefono': '12345678',
+                'apoderado_3_correo': 'luis@example.com',
+                'apoderado_3_direccion': 'Calle 3',
             },
         )
 
@@ -793,8 +869,9 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
+                **self.datos_apoderados_validos(),
                 'foto': imagen_subida('foto_nueva.jpg', 'JPEG', 'blue'),
             },
         )
@@ -815,8 +892,9 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
+                **self.datos_apoderados_validos(),
                 'foto': imagen_subida('foto_nueva.jpeg', 'JPEG', 'blue'),
             },
         )
@@ -838,7 +916,7 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
                 'foto': imagen_subida('foto_nueva.png', 'PNG', 'blue'),
             },
@@ -858,7 +936,7 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
                 'foto': imagen_subida('foto_falsa.jpg', 'GIF', 'blue'),
             },
@@ -892,7 +970,7 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
                 'apoderado_1_nombres': 'Carlos García',
                 'apoderado_1_parentesco': 'padre',
@@ -959,8 +1037,9 @@ class NinoEditTests(TestCase):
             {
                 'nombres': 'Ana',
                 'apellidos': 'García',
-                'fecha_nacimiento': '2018-05-10',
+                'fecha_nacimiento': self.fecha_nacimiento_valida(),
                 'sexo': 'F',
+                **self.datos_apoderados_validos(),
                 'apoderado_1_nombres': 'Carlos García',
                 'apoderado_1_parentesco': 'padre',
                 'apoderado_1_documento': '11111111',
@@ -973,6 +1052,8 @@ class NinoEditTests(TestCase):
                 'apoderado_3_parentesco': 'abuelo',
                 'apoderado_3_documento': '33333334',
                 'apoderado_3_telefono': '923456789',
+                'apoderado_3_correo': 'luis@example.com',
+                'apoderado_3_direccion': 'Calle 3',
             },
         )
 
@@ -998,7 +1079,7 @@ class NinoEditTests(TestCase):
         self.assertTrue(nino.apoderados.filter(documento='11111111').exists())
         self.assertTrue(nino.apoderados.filter(documento='22222222').exists())
 
-    def test_registrar_nino_permite_dejar_vacios_todos_los_campos(self):
+    def test_registrar_nino_rechaza_si_faltan_apoderados_obligatorios(self):
         self.client.force_login(self.user)
 
         response = self.client.post(
@@ -1006,29 +1087,21 @@ class NinoEditTests(TestCase):
             {},
         )
 
-        self.assertRedirects(response, reverse('lista_ninos'))
-        nino = Nino.objects.get(nombres='', apellidos='')
-        self.assertIsNone(nino.fecha_nacimiento)
-        self.assertEqual(nino.sexo, '')
-        self.assertIsNone(nino.aula)
-        self.assertFalse(nino.foto)
-        self.assertFalse(nino.apoderados.exists())
-        self.assertEqual(nino.edad, None)
-        self.assertTrue(Pago.objects.filter(nino=nino, estado='pendiente').exists())
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Completa todos los campos del apoderado 1.')
+        self.assertContains(response, 'Completa todos los campos del apoderado 2.')
+        self.assertFalse(Nino.objects.exists())
 
-    def test_registrar_nino_permite_apoderado_con_campos_parciales(self):
+    def test_registrar_nino_rechaza_apoderado_tercero_con_campos_parciales(self):
         self.client.force_login(self.user)
         datos = self.datos_nino_validos()
         datos['apoderado_3_nombres'] = 'Ana López'
 
         response = self.client.post(reverse('registrar_nino'), datos)
 
-        self.assertRedirects(response, reverse('lista_ninos'))
-        nino = Nino.objects.get(nombres='Luis', apellidos='Pérez')
-        apoderado = nino.apoderados.get(nombres='Ana López')
-        self.assertEqual(apoderado.documento, '')
-        self.assertEqual(apoderado.telefono, '')
-        self.assertEqual(apoderado.parentesco, '')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Completa todos los campos del apoderado 3.')
+        self.assertFalse(Nino.objects.filter(nombres='Luis', apellidos='Pérez').exists())
 
     def test_registrar_nino_puede_agregar_un_tercer_apoderado_desplegable(self):
         self.client.force_login(self.user)
@@ -1042,7 +1115,9 @@ class NinoEditTests(TestCase):
             'name="apoderado_3_nombres" placeholder="Ej: Ana López">',
         )
         self.assertContains(formulario, 'name="foto" accept=".jpg,.jpeg,image/jpeg">')
-        self.assertNotContains(formulario, ' required')
+        self.assertContains(formulario, 'name="apoderado_1_nombres" placeholder="Ej: María López" required')
+        self.assertContains(formulario, 'name="apoderado_2_nombres" placeholder="Ej: Juan López" required')
+        self.assertNotContains(formulario, 'name="apoderado_3_nombres" placeholder="Ej: Ana López" required')
 
         response = self.client.post(
             reverse('registrar_nino'),
@@ -1513,6 +1588,7 @@ class NinoEditTests(TestCase):
             'password': '12345678',
             'rol': 'cuidadora',
             'telefono': '987654321',
+            'aula': str(self.aula.pk),
         }
 
         for campo in datos_validos:
@@ -1556,6 +1632,7 @@ class NinoEditTests(TestCase):
         self.assertContains(response, 'name="email" class="form-control" required')
         self.assertContains(response, 'name="password" class="form-control" required minlength="8"')
         self.assertContains(response, 'name="rol" class="form-control" required')
+        self.assertContains(response, 'name="aula" class="form-select" required')
         self.assertContains(response, 'name="telefono" class="form-control"')
         self.assertContains(response, 'pattern="[0-9]{9}"')
         self.assertContains(response, 'maxlength="9"')
@@ -2044,8 +2121,13 @@ class NinoEditTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="reporte-descarga-estado"')
         self.assertContains(response, 'data-pdf-download')
+        self.assertContains(
+            response,
+            f'data-mes-actual="{timezone.localdate().month}" data-anio-actual="{timezone.localdate().year}"',
+        )
+        self.assertContains(response, 'opcion.disabled = anioSeleccionado === anioActual')
         self.assertNotContains(response, 'target="_blank"')
-        self.assertContains(response, 'la descarga comenzó')
+        self.assertContains(response, 'El PDF se descargó en la carpeta predeterminada del navegador')
 
     def test_finalizar_incidencia_updates_state(self):
         incidencia = self.nino.__class__
@@ -2500,3 +2582,40 @@ class NinoEditTests(TestCase):
         )
 
         self.assertEqual(RegistroEntrega.objects.filter(nino=self.nino).count(), 1)
+
+    def test_registrar_nino_rechaza_fecha_nacimiento_mayor_a_cinco_anos(self):
+        self.client.force_login(self.user)
+        fecha_limite = (timezone.localdate().replace(year=timezone.localdate().year - 6)).isoformat()
+
+        response = self.client.post(
+            reverse('registrar_nino'),
+            {
+                **self.datos_nino_validos(),
+                'nombres': 'Nino',
+                'apellidos': 'Mayor',
+                'fecha_nacimiento': fecha_limite,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'La edad del niño no puede superar los 5 años.')
+        self.assertFalse(Nino.objects.filter(nombres='Nino', apellidos='Mayor').exists())
+
+    def test_editar_nino_rechaza_fecha_nacimiento_mayor_a_cinco_anos(self):
+        self.client.force_login(self.user)
+        fecha_limite = (timezone.localdate().replace(year=timezone.localdate().year - 6)).isoformat()
+
+        response = self.client.post(
+            reverse('editar_nino', args=[self.nino.id]),
+            {
+                'nombres': 'Nombre que no debe guardarse',
+                'apellidos': 'García',
+                'fecha_nacimiento': fecha_limite,
+                'sexo': 'F',
+            },
+        )
+
+        self.nino.refresh_from_db()
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'La edad del niño no puede superar los 5 años.')
+        self.assertEqual(self.nino.nombres, 'Ana')

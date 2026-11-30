@@ -14,7 +14,7 @@
             <div class="card-header"><i class="bi bi-check-circle"></i> Reporte de Asistencia</div>
             <div class="card-body">
                 <p class="text-muted">Genera el reporte de asistencia del mes seleccionado, ordenado por alumno y fecha.</p>
-                <form method="get" action="{% url 'reporte_asistencia' %}" data-pdf-download>
+                <form method="get" action="{% url 'reporte_asistencia' %}" data-pdf-download data-mes-actual="{{ hoy_reporte.month }}" data-anio-actual="{{ hoy_reporte.year }}">
                     <div class="row g-3 mb-3">
                         <div class="col-sm-6">
                             <label for="asistencia-mes" class="form-label">Mes</label>
@@ -48,7 +48,7 @@
             <div class="card-header"><i class="bi bi-exclamation-triangle"></i> Reporte de Incidencias</div>
             <div class="card-body">
                 <p class="text-muted">Genera el reporte de incidencias del mes seleccionado, ordenado por alumno y fecha.</p>
-                <form method="get" action="{% url 'reporte_incidencias' %}" data-pdf-download>
+                <form method="get" action="{% url 'reporte_incidencias' %}" data-pdf-download data-mes-actual="{{ hoy_reporte.month }}" data-anio-actual="{{ hoy_reporte.year }}">
                     <div class="row g-3 mb-3">
                         <div class="col-sm-6">
                             <label for="incidencias-mes" class="form-label">Mes</label>
@@ -82,7 +82,7 @@
             <div class="card-header"><i class="bi bi-journal"></i> Reporte de Bitácora</div>
             <div class="card-body">
                 <p class="text-muted">Genera el reporte de bitácora del mes seleccionado, ordenado por alumno y fecha.</p>
-                <form method="get" action="{% url 'reporte_bitacora' %}" data-pdf-download>
+                <form method="get" action="{% url 'reporte_bitacora' %}" data-pdf-download data-mes-actual="{{ hoy_reporte.month }}" data-anio-actual="{{ hoy_reporte.year }}">
                     <div class="row g-3 mb-3">
                         <div class="col-sm-6">
                             <label for="bitacora-mes" class="form-label">Mes</label>
@@ -116,7 +116,7 @@
             <div class="card-header"><i class="bi bi-cash-coin"></i> Reporte de pagos</div>
             <div class="card-body">
                 <p class="text-muted">Consulta quién está al día y quién debe, con el período de pago, sus fechas de inicio y término, la fecha de pago y el filtro por aula.</p>
-                <form method="get" action="{% url 'reporte_pagos' %}" data-pdf-download>
+                <form method="get" action="{% url 'reporte_pagos' %}" data-pdf-download data-mes-actual="{{ hoy_reporte.month }}" data-anio-actual="{{ hoy_reporte.year }}">
                     <div class="row g-3">
                         <div class="col-sm-6">
                             <label for="reporte-pagos-mes" class="form-label">Mes</label>
@@ -154,7 +154,7 @@
             <div class="card-header"><i class="bi bi-person-vcard"></i> Reporte detallado por estudiante</div>
             <div class="card-body">
                 <p class="text-muted">Consulta la asistencia, bitácora e incidencias del estudiante seleccionado durante un mes.</p>
-                <form method="get" action="{% url 'reporte_estudiantes' %}" data-pdf-download>
+                <form method="get" action="{% url 'reporte_estudiantes' %}" data-pdf-download data-mes-actual="{{ hoy_reporte.month }}" data-anio-actual="{{ hoy_reporte.year }}">
                     <div class="mb-3">
                         <label for="reporte-nino" class="form-label">Estudiante</label>
                         <select id="reporte-nino" name="nino" class="form-select" required>
@@ -220,6 +220,29 @@
             return reportNames[reportType] || `reporte_${period}.pdf`;
         }
 
+        function configurarMesesDisponibles(form) {
+            const mes = form.querySelector('select[name="mes"]');
+            const anio = form.querySelector('input[name="anio"]');
+            if (!mes || !anio) return;
+
+            const mesActual = Number(form.dataset.mesActual);
+            const anioActual = Number(form.dataset.anioActual);
+            const actualizar = () => {
+                const anioSeleccionado = Number(anio.value);
+                Array.from(mes.options).forEach((opcion) => {
+                    opcion.disabled = anioSeleccionado === anioActual
+                        && Number(opcion.value) > mesActual;
+                });
+                if (mes.selectedOptions[0]?.disabled) {
+                    mes.value = String(mesActual);
+                }
+            };
+
+            anio.addEventListener('input', actualizar);
+            anio.addEventListener('change', actualizar);
+            actualizar();
+        }
+
         async function downloadPdf(url, trigger) {
             if (trigger.dataset.downloading) return;
             trigger.dataset.downloading = 'true';
@@ -247,6 +270,19 @@
                 });
                 if (!response.ok) {
                     throw new Error(`El servidor respondió con el estado ${response.status}.`);
+                }
+                if (response.redirected) {
+                    const destino = new URL(response.url);
+                    if (destino.pathname.includes('/login')) {
+                        throw new Error('Tu sesión pudo haber expirado. Inicia sesión e inténtalo de nuevo.');
+                    }
+                    const html = await response.text();
+                    const pagina = new DOMParser().parseFromString(html, 'text/html');
+                    const mensajeServidor = pagina.querySelector('.alert')?.textContent.trim();
+                    throw new Error(
+                        mensajeServidor
+                        || 'El período solicitado no es válido. Selecciona un mes que no sea futuro e inténtalo de nuevo.'
+                    );
                 }
                 if (!response.headers.get('Content-Type')?.includes('application/pdf')) {
                     throw new Error('El servidor no devolvió un archivo PDF. Comprueba tu sesión e inténtalo de nuevo.');
@@ -307,6 +343,7 @@
         });
 
         document.querySelectorAll('form[data-pdf-download]').forEach(function (form) {
+            configurarMesesDisponibles(form);
             form.addEventListener('submit', function (event) {
                 event.preventDefault();
                 if (!form.reportValidity()) return;

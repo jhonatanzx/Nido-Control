@@ -133,8 +133,8 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label" for="nuevo-usuario-aula">Aula asignada</label>
-                        <select id="nuevo-usuario-aula" name="aula" class="form-select">
-                            <option value="">Sin aula asignada</option>
+                        <select id="nuevo-usuario-aula" name="aula" class="form-select" required>
+                            <option value="" selected disabled>Selecciona un aula</option>
                             {% for aula in aulas %}
                                 <option value="{{ aula.id }}">{{ aula.nombre }}</option>
                             {% endfor %}

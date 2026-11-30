@@ -1,0 +1,66 @@
+<script>
+(function () {
+    const form = document.getElementById('formulario-nino');
+    const camposObligatorios = [
+        ...form.querySelectorAll('[name^="apoderado_1_"]'),
+        ...form.querySelectorAll('[name^="apoderado_2_"]'),
+    ];
+    const camposTercero = Array.from(form.querySelectorAll('[name^="apoderado_3_"]'));
+    const panelTercero = camposTercero[0].closest('.collapse');
+    const enlaceCancelar = document.getElementById('cancelar-formulario-nino');
+    let salidaConfirmada = false;
+
+    function tieneValor(campo) {
+        return Boolean(campo.value.trim());
+    }
+
+    function terceroIniciado() {
+        return camposTercero.some(tieneValor);
+    }
+
+    function actualizarRequeridosTercero() {
+        const esObligatorio = terceroIniciado();
+        camposTercero.forEach((campo) => {
+            campo.required = esObligatorio;
+        });
+    }
+
+    function faltanDatosObligatorios() {
+        actualizarRequeridosTercero();
+        return camposObligatorios.some((campo) => !campo.checkValidity())
+            || (terceroIniciado() && camposTercero.some((campo) => !campo.checkValidity()));
+    }
+
+    camposTercero.forEach((campo) => {
+        campo.addEventListener('input', actualizarRequeridosTercero);
+        campo.addEventListener('change', actualizarRequeridosTercero);
+    });
+    actualizarRequeridosTercero();
+
+    panelTercero.addEventListener('hide.bs.collapse', (evento) => {
+        const campoInvalido = camposTercero.find((campo) => !campo.checkValidity());
+        if (terceroIniciado() && campoInvalido) {
+            evento.preventDefault();
+            campoInvalido.reportValidity();
+        }
+    });
+
+    enlaceCancelar.addEventListener('click', (evento) => {
+        if (faltanDatosObligatorios()) {
+            salidaConfirmada = window.confirm(
+                'Faltan datos obligatorios de apoderados. ¿Deseas salir sin completarlos?'
+            );
+            if (!salidaConfirmada) {
+                evento.preventDefault();
+            }
+        }
+    });
+
+    window.addEventListener('beforeunload', (evento) => {
+        if (!salidaConfirmada && faltanDatosObligatorios()) {
+            evento.preventDefault();
+            evento.returnValue = '';
+        }
+    });
+})();
+</script>
