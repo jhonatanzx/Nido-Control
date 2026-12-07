@@ -48,6 +48,77 @@ class ReportHeaderTests(TestCase):
         self.assertEqual(table.repeatRows, 1)
 
 
+class AdminProfileRequiredFieldsTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='admin_perfil',
+            password='12345678',
+            first_name='Nombre previo',
+            last_name='Apellido previo',
+            email='previo@example.com',
+            telefono='987654321',
+            direccion='Dirección previa',
+            rol='admin',
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(self.user)
+        self.datos_validos = {
+            'first_name': 'Ana',
+            'last_name': 'Pérez',
+            'email': 'ana@example.com',
+            'telefono': '912345678',
+            'direccion': 'Calle 123',
+        }
+
+    def test_formulario_perfil_marca_todos_los_datos_personales_como_obligatorios(self):
+        response = self.client.get(reverse('mi_perfil'))
+
+        self.assertEqual(response.status_code, 200)
+        for campo in self.datos_validos:
+            with self.subTest(campo=campo):
+                self.assertContains(response, f'name="{campo}"')
+                self.assertContains(response, 'required')
+
+    def test_perfil_no_guarda_si_falta_cualquier_dato_obligatorio(self):
+        for campo in self.datos_validos:
+            with self.subTest(campo=campo):
+                datos = self.datos_validos.copy()
+                datos[campo] = '   ' if campo == 'first_name' else ''
+
+                response = self.client.post(reverse('mi_perfil'), datos)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(campo, response.context['form_errors'])
+                self.user.refresh_from_db()
+                self.assertEqual(self.user.first_name, 'Nombre previo')
+                self.assertEqual(self.user.last_name, 'Apellido previo')
+                self.assertEqual(self.user.email, 'previo@example.com')
+                self.assertEqual(self.user.telefono, '987654321')
+                self.assertEqual(self.user.direccion, 'Dirección previa')
+
+    def test_perfil_rechaza_correo_invalido_y_guarda_datos_completos(self):
+        datos = self.datos_validos.copy()
+        datos['email'] = 'correo-invalido'
+
+        respuesta_invalida = self.client.post(reverse('mi_perfil'), datos)
+
+        self.assertEqual(respuesta_invalida.status_code, 200)
+        self.assertIn('email', respuesta_invalida.context['form_errors'])
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, 'previo@example.com')
+
+        respuesta_valida = self.client.post(reverse('mi_perfil'), self.datos_validos)
+
+        self.assertRedirects(respuesta_valida, reverse('mi_perfil'))
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, 'Ana')
+        self.assertEqual(self.user.last_name, 'Pérez')
+        self.assertEqual(self.user.email, 'ana@example.com')
+        self.assertEqual(self.user.telefono, '912345678')
+        self.assertEqual(self.user.direccion, 'Calle 123')
+
+
 class MediaStoragePathTests(TestCase):
     def test_packaged_data_root_matches_executable_data_folder(self):
         from nidocontrol.settings import _resolve_data_root
@@ -112,7 +183,7 @@ class CuidadoraScopeTests(TestCase):
             fetch_redirect_response=False,
         )
 
-    def test_cuidadora_ve_asistencias_de_todas_las_aulas(self):
+    def test_cuidadora_solo_ve_asistencias_de_su_aula(self):
         Asistencia.objects.create(
             nino=self.nino_de_aula,
             fecha=timezone.localdate(),
@@ -129,7 +200,7 @@ class CuidadoraScopeTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Ana García')
-        self.assertContains(response, 'Mateo Rojas')
+        self.assertNotContains(response, 'Mateo Rojas')
         self.assertContains(response, f'href="{reverse("asistencia_hoy")}"')
         self.assertContains(response, f'href="{reverse("entrega_segura")}"')
         self.assertContains(response, f'href="{reverse("bitacora_hoy")}"')
@@ -171,7 +242,7 @@ class CuidadoraScopeTests(TestCase):
             ).exists()
         )
 
-    def test_cuidadora_puede_entregar_nino_de_otra_aula(self):
+    def test_cuidadora_no_puede_entregar_nino_de_otra_aula(self):
         apoderado = Apoderado.objects.create(
             nino=self.nino_otro_aula,
             nombres='Carlos Rojas',
@@ -187,7 +258,7 @@ class CuidadoraScopeTests(TestCase):
         self.client.force_login(self.cuidadora)
 
         pagina_entregas = self.client.get(reverse('entrega_segura'))
-        self.assertContains(pagina_entregas, self.nino_otro_aula.nombre_completo)
+        self.assertNotContains(pagina_entregas, self.nino_otro_aula.nombre_completo)
 
         response = self.client.post(
             reverse('registrar_entrega', args=[self.nino_otro_aula.pk]),
@@ -198,10 +269,10 @@ class CuidadoraScopeTests(TestCase):
             },
         )
 
-        self.assertRedirects(response, reverse('entrega_segura'))
-        self.assertTrue(RegistroEntrega.objects.filter(nino=self.nino_otro_aula).exists())
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(RegistroEntrega.objects.filter(nino=self.nino_otro_aula).exists())
         asistencia = Asistencia.objects.get(nino=self.nino_otro_aula, fecha=timezone.localdate())
-        self.assertIsNotNone(asistencia.hora_salida)
+        self.assertIsNone(asistencia.hora_salida)
 
 
 class PagoStatusTests(TestCase):
@@ -477,9 +548,50 @@ class PagoStatusTests(TestCase):
         self.assertContains(response, reverse('reporte_pagos'))
         self.assertContains(response, 'reporte-pagos-mes')
         self.assertContains(response, 'reporte-pagos-anio')
+        self.assertContains(response, 'reporte-pagos-estado')
+        self.assertContains(response, 'value="al_dia">Al día</option>')
+        self.assertContains(response, 'value="debe">Debe</option>')
         self.assertNotContains(response, 'Día de corte')
         self.assertContains(response, 'Todas las aulas')
         self.assertNotContains(response, response.context['ruta_reportes'])
+
+    def test_reporte_pagos_filtra_por_estado_de_pago(self):
+        self.client.force_login(self.admin)
+        hoy = timezone.localdate()
+
+        with patch('core.views.crear_tabla_pdf') as crear_tabla_pdf:
+            with patch('core.views.SimpleDocTemplate'):
+                for estado, nombres_esperados in (
+                    ('al_dia', ['Ana García']),
+                    ('debe', ['Luis Pérez']),
+                ):
+                    with self.subTest(estado=estado):
+                        response = self.client.get(
+                            reverse('reporte_pagos'),
+                            {
+                                'mes': hoy.month,
+                                'anio': hoy.year,
+                                'aula': self.aula.pk,
+                                'estado': estado,
+                            },
+                        )
+
+                        self.assertEqual(response.status_code, 200)
+                        filas = crear_tabla_pdf.call_args.args[1]
+                        self.assertEqual(
+                            [fila[0] for fila in filas],
+                            nombres_esperados,
+                        )
+
+    def test_reporte_pagos_rechaza_estado_invalido(self):
+        self.client.force_login(self.admin)
+
+        response = self.client.get(
+            reverse('reporte_pagos'),
+            {'estado': 'pagado; invalido'},
+        )
+
+        self.assertRedirects(response, reverse('generar_reportes'))
 
     def test_reporte_pagos_genera_pdf_para_mes_y_aula(self):
         self.client.force_login(self.admin)
@@ -1265,6 +1377,8 @@ class NinoEditTests(TestCase):
 
         asistencia_response = self.client.get(reverse('asistencia_hoy'))
         self.assertEqual(asistencia_response.status_code, 200)
+        self.assertContains(asistencia_response, 'No tienes un aula asignada')
+        self.assertNotContains(asistencia_response, self.nino.nombre_completo)
 
         registro_response = self.client.get(reverse('registrar_nino'))
         self.assertEqual(registro_response.status_code, 302)
@@ -1348,7 +1462,7 @@ class NinoEditTests(TestCase):
                 fetch_redirect_response=False,
             )
 
-    def test_cuidadora_puede_registrar_bitacora_de_otra_aula_y_ver_incidencias_de_su_aula(self):
+    def test_cuidadora_no_puede_ver_ni_editar_bitacora_de_otra_aula(self):
         otra_aula = Aula.objects.create(nombre='Aula 2', capacidad=12)
         otro_nino = Nino.objects.create(
             nombres='Luis',
@@ -1383,12 +1497,12 @@ class NinoEditTests(TestCase):
             },
         )
 
-        self.assertContains(pagina_bitacora, 'Luis Pérez')
-        self.assertContains(pagina_bitacora, 'Aula 2')
-        self.assertRedirects(respuesta_bitacora, reverse('bitacora_hoy'))
+        self.assertNotContains(pagina_bitacora, 'Luis Pérez')
+        self.assertNotContains(pagina_bitacora, 'Aula 2')
+        self.assertEqual(respuesta_bitacora.status_code, 404)
         self.assertEqual(respuesta_incidencia.status_code, 404)
         bitacora_ajena.refresh_from_db()
-        self.assertEqual(bitacora_ajena.actividades, 'Información actualizada')
+        self.assertEqual(bitacora_ajena.actividades, '')
         self.assertFalse(Incidencia.objects.filter(nino=otro_nino).exists())
 
         incidencia_local = Incidencia.objects.create(
@@ -1417,7 +1531,7 @@ class NinoEditTests(TestCase):
         )
         self.assertRedirects(detalle_ajeno, reverse('lista_incidencias'))
 
-    def test_cuidadora_edita_asistencia_de_todas_las_aulas_incluso_sin_aula_asignada(self):
+    def test_cuidadora_solo_edita_asistencia_de_su_aula(self):
         otra_aula = Aula.objects.create(nombre='Aula 2', capacidad=12)
         otro_nino = Nino.objects.create(
             nombres='Luis',
@@ -1428,6 +1542,11 @@ class NinoEditTests(TestCase):
         )
         asistencia_propia = Asistencia.objects.create(
             nino=self.nino,
+            fecha=timezone.localdate(),
+            estado='ausente',
+        )
+        asistencia_ajena = Asistencia.objects.create(
+            nino=otro_nino,
             fecha=timezone.localdate(),
             estado='ausente',
         )
@@ -1442,15 +1561,16 @@ class NinoEditTests(TestCase):
         pagina = self.client.get(reverse('asistencia_hoy'))
 
         self.assertContains(pagina, self.nino.nombre_completo)
-        self.assertContains(pagina, otro_nino.nombre_completo)
-        self.assertTrue(
-            Asistencia.objects.filter(nino=otro_nino, fecha=timezone.localdate()).exists()
-        )
+        self.assertNotContains(pagina, otro_nino.nombre_completo)
 
-        registro_propio = self.client.post(
-            reverse('registrar_asistencia', args=[asistencia_propia.pk]),
-            {'estado': 'presente'},
+        hora_registro = timezone.make_aware(
+            datetime.combine(timezone.localdate(), time(9, 0))
         )
+        with patch('core.views.timezone.localtime', return_value=hora_registro):
+            registro_propio = self.client.post(
+                reverse('registrar_asistencia', args=[asistencia_propia.pk]),
+                {'estado': 'presente'},
+            )
         self.assertRedirects(registro_propio, reverse('asistencia_hoy'))
         asistencia_propia.refresh_from_db()
         self.assertEqual(asistencia_propia.estado, 'presente')
@@ -1461,12 +1581,8 @@ class NinoEditTests(TestCase):
         asistencia_propia.refresh_from_db()
         self.assertIsNotNone(asistencia_propia.hora_salida)
 
-        asistencia_ajena = Asistencia.objects.get(
-            nino=otro_nino,
-            fecha=timezone.localdate(),
-        )
         pagina = self.client.get(reverse('asistencia_hoy'))
-        self.assertContains(
+        self.assertNotContains(
             pagina,
             reverse('registrar_asistencia', args=[asistencia_ajena.pk]),
         )
@@ -1474,15 +1590,15 @@ class NinoEditTests(TestCase):
             reverse('registrar_asistencia', args=[asistencia_ajena.pk]),
             {'estado': 'presente'},
         )
-        self.assertRedirects(registro_ajeno, reverse('asistencia_hoy'))
+        self.assertEqual(registro_ajeno.status_code, 404)
         asistencia_ajena.refresh_from_db()
-        self.assertEqual(asistencia_ajena.estado, 'presente')
+        self.assertEqual(asistencia_ajena.estado, 'ausente')
         salida_ajena = self.client.post(
             reverse('registrar_salida', args=[asistencia_ajena.pk]),
         )
-        self.assertRedirects(salida_ajena, reverse('asistencia_hoy'))
+        self.assertEqual(salida_ajena.status_code, 404)
         asistencia_ajena.refresh_from_db()
-        self.assertIsNotNone(asistencia_ajena.hora_salida)
+        self.assertIsNone(asistencia_ajena.hora_salida)
 
         cuidadora_sin_aula = get_user_model().objects.create_user(
             username='cuidadora_sin_aula',
@@ -1494,10 +1610,10 @@ class NinoEditTests(TestCase):
             reverse('registrar_asistencia', args=[asistencia_ajena.pk]),
             {'estado': 'ausente'},
         )
-        self.assertRedirects(sin_aula, reverse('asistencia_hoy'))
+        self.assertEqual(sin_aula.status_code, 404)
         asistencia_ajena.refresh_from_db()
         self.assertEqual(asistencia_ajena.estado, 'ausente')
-        self.assertEqual(asistencia_ajena.usuario_registro, cuidadora_sin_aula)
+        self.assertIsNone(asistencia_ajena.usuario_registro)
 
     def test_admin_puede_desactivar_y_reactivar_matricula_desde_lista_de_ninos(self):
         nino = Nino.objects.create(
@@ -1510,6 +1626,8 @@ class NinoEditTests(TestCase):
 
         lista = self.client.get(reverse('lista_ninos'))
         self.assertContains(lista, 'Desactivar matrícula')
+        self.assertContains(lista, 'bi bi-eye" aria-hidden="true"></i> Ver')
+        self.assertContains(lista, 'bi bi-pencil" aria-hidden="true"></i> Editar')
 
         response = self.client.post(reverse('cambiar_estado_nino', args=[nino.id]))
         nino.refresh_from_db()
@@ -1768,7 +1886,7 @@ class NinoEditTests(TestCase):
         self.assertEqual(usuario.telefono, '987654321')
         self.assertEqual(usuario.aula, self.aula)
 
-    def test_lista_usuarios_muestra_aula_de_referencia(self):
+    def test_lista_usuarios_muestra_aula_asignada(self):
         cuidadora = get_user_model().objects.create_user(
             username='cuidadora_aula',
             password='12345678',
@@ -1781,9 +1899,9 @@ class NinoEditTests(TestCase):
 
         self.assertContains(response, cuidadora.username)
         self.assertContains(response, self.aula.nombre)
-        self.assertContains(response, 'Aula de referencia')
+        self.assertContains(response, 'Aula asignada')
 
-    def test_editar_usuario_actualiza_aula_asignada_sin_restringir_funcionalidad(self):
+    def test_editar_usuario_actualiza_aula_asignada(self):
         otra_aula = Aula.objects.create(
             nombre='Aula 2',
             capacidad=10,
@@ -2009,7 +2127,7 @@ class NinoEditTests(TestCase):
     @patch('core.management.commands.marcar_ausentes.timezone.localtime')
     def test_comando_marca_como_ausentes_a_quienes_no_tienen_asistencia_al_cierre(self, mock_localtime):
         hoy = datetime(2026, 10, 22).date()
-        mock_localtime.return_value = timezone.make_aware(datetime.combine(hoy, time(17, 0)))
+        mock_localtime.return_value = timezone.make_aware(datetime.combine(hoy, time(13, 0)))
         otro_nino = Nino.objects.create(
             nombres='Luis',
             apellidos='Pérez',
@@ -2033,12 +2151,79 @@ class NinoEditTests(TestCase):
     @patch('core.management.commands.marcar_ausentes.timezone.localtime')
     def test_comando_de_ausencias_no_se_ejecuta_antes_del_cierre(self, mock_localtime):
         hoy = datetime(2026, 10, 22).date()
-        mock_localtime.return_value = timezone.make_aware(datetime.combine(hoy, time(16, 59)))
+        mock_localtime.return_value = timezone.make_aware(datetime.combine(hoy, time(12, 59)))
 
         with self.assertRaises(CommandError):
             call_command('marcar_ausentes')
 
         self.assertFalse(Asistencia.objects.filter(fecha=hoy).exists())
+
+    def test_registrar_asistencia_rechaza_horas_fuera_del_horario(self):
+        self.client.force_login(self.user)
+        hoy = timezone.localdate()
+        asistencia = Asistencia.objects.create(
+            nino=self.nino,
+            fecha=hoy,
+            estado='ausente',
+        )
+
+        for hora in (time(7, 59), time(13, 0)):
+            with self.subTest(hora=hora):
+                ahora = timezone.make_aware(datetime.combine(hoy, hora))
+                with patch('core.views.timezone.localtime', return_value=ahora):
+                    response = self.client.post(
+                        reverse('registrar_asistencia', args=[asistencia.pk]),
+                        {'estado': 'presente'},
+                    )
+
+                self.assertRedirects(response, reverse('asistencia_hoy'))
+                asistencia.refresh_from_db()
+                self.assertEqual(asistencia.estado, 'ausente')
+                self.assertIsNone(asistencia.usuario_registro)
+
+    def test_registrar_asistencia_acepta_los_limites_del_horario(self):
+        self.client.force_login(self.user)
+        hoy = timezone.localdate()
+
+        for hora in (time(8, 0), time(12, 59)):
+            with self.subTest(hora=hora):
+                asistencia = Asistencia.objects.create(
+                    nino=Nino.objects.create(
+                        nombres=f'Nino {hora.hour}-{hora.minute}',
+                        apellidos='Prueba',
+                        aula=self.aula,
+                    ),
+                    fecha=hoy,
+                    estado='ausente',
+                )
+                ahora = timezone.make_aware(datetime.combine(hoy, hora))
+                with patch('core.views.timezone.localtime', return_value=ahora):
+                    response = self.client.post(
+                        reverse('registrar_asistencia', args=[asistencia.pk]),
+                        {'estado': 'presente'},
+                    )
+
+                self.assertRedirects(response, reverse('asistencia_hoy'))
+                asistencia.refresh_from_db()
+                self.assertEqual(asistencia.estado, 'presente')
+                self.assertEqual(asistencia.hora_ingreso, hora)
+
+    def test_boton_de_ingreso_se_deshabilita_fuera_del_horario(self):
+        self.client.force_login(self.user)
+        Asistencia.objects.create(
+            nino=self.nino,
+            fecha=timezone.localdate(),
+            estado='ausente',
+        )
+        hora_cierre = timezone.make_aware(
+            datetime.combine(timezone.localdate(), time(13, 0))
+        )
+
+        with patch('core.views.timezone.localtime', return_value=hora_cierre):
+            response = self.client.get(reverse('asistencia_hoy'))
+
+        self.assertContains(response, 'Ingreso')
+        self.assertContains(response, 'disabled title="El ingreso solo se puede registrar')
 
     def test_registro_nino_muestra_rango_de_edad_en_el_select(self):
         from .views import ensure_default_aulas
@@ -2381,6 +2566,39 @@ class NinoEditTests(TestCase):
         self.assertNotContains(response, 'name="hora_ingreso"')
         self.assertNotContains(response, 'name="hora_salida"')
         self.assertNotContains(response, 'type="time"')
+
+    def test_formulario_ingreso_solo_muestra_motivo_para_tardanza(self):
+        self.client.force_login(self.user)
+        asistencia_presente = Asistencia.objects.create(
+            nino=self.nino,
+            fecha=timezone.localdate(),
+            estado='presente',
+        )
+        otro_nino = Nino.objects.create(
+            nombres='Luis',
+            apellidos='Pérez',
+            fecha_nacimiento='2020-01-15',
+            sexo='M',
+        )
+        asistencia_tardanza = Asistencia.objects.create(
+            nino=otro_nino,
+            fecha=timezone.localdate(),
+            estado='tardanza',
+        )
+
+        response = self.client.get(reverse('asistencia_hoy'))
+
+        self.assertContains(
+            response,
+            f'id="motivoTardanza{asistencia_presente.pk}" class="mb-3" hidden>',
+        )
+        self.assertContains(
+            response,
+            f'id="motivoTardanza{asistencia_tardanza.pk}" class="mb-3" >',
+        )
+        self.assertContains(response, 'Motivo de tardanza (opcional)')
+        self.assertContains(response, "estado.value === 'tardanza'")
+        self.assertContains(response, 'campoMotivo.disabled = !esTardanza')
 
     def test_lista_asistencia_muestra_comentario_de_tardanza(self):
         self.client.force_login(self.user)

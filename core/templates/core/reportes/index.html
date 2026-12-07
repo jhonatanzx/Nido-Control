@@ -139,6 +139,14 @@
                                 {% endfor %}
                             </select>
                         </div>
+                        <div class="col-sm-6">
+                            <label for="reporte-pagos-estado" class="form-label">Estado de pago</label>
+                            <select id="reporte-pagos-estado" name="estado" class="form-select">
+                                <option value="">Todos</option>
+                                <option value="al_dia">Al día</option>
+                                <option value="debe">Debe</option>
+                            </select>
+                        </div>
                         <div class="col-12">
                             <button type="submit" class="btn btn-success w-100">
                                 <i class="bi bi-file-pdf"></i> Generar reporte de pagos PDF

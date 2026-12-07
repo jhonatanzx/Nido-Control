@@ -1,13 +1,9 @@
-from datetime import time
-
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Subquery
 from django.utils import timezone
 
 from core.models import Asistencia, Nino
-
-
-HORA_CIERRE = time(17, 0)
+from core.horarios import HORA_FIN_ASISTENCIA
 
 
 class Command(BaseCommand):
@@ -18,8 +14,8 @@ class Command(BaseCommand):
         if ahora.weekday() >= 5:
             self.stdout.write('No se registran ausencias durante el fin de semana.')
             return
-        if ahora.time() < HORA_CIERRE:
-            raise CommandError('Este comando solo se puede ejecutar a partir de las 17:00, hora de Lima.')
+        if ahora.time() < HORA_FIN_ASISTENCIA:
+            raise CommandError('Este comando solo se puede ejecutar a partir de las 13:00, hora de Lima.')
 
         ids_con_asistencia = Asistencia.objects.filter(fecha=ahora.date()).values('nino_id')
         ninos_pendientes = Nino.objects.filter(estado_matricula=True).exclude(

@@ -4,6 +4,11 @@
 {% block title %}Asistencia Hoy{% endblock %}
 
 {% block content %}
+{% if user.rol == 'cuidadora' and not user.aula_id %}
+    <div class="alert alert-warning" role="alert">
+        No tienes un aula asignada. Solicita al administrador que asigne tu aula para poder consultar la asistencia.
+    </div>
+{% endif %}
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h1><i class="bi bi-check-circle text-success"></i> Asistencia del día</h1>
     <span class="badge bg-primary fs-6">{{ hoy|date:"d/m/Y" }}</span>
@@ -81,7 +86,7 @@
                             </td>
                             <td>
                                 {% if asistencia.puede_registrar_asistencia %}
-                                <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modalIngreso{{ asistencia.id }}">
+                                <button class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modalIngreso{{ asistencia.id }}" {% if not asistencia.puede_registrar_ingreso %}disabled title="El ingreso solo se puede registrar entre las 8:00 a. m. y la 1:00 p. m."{% endif %}>
                                     <i class="bi bi-box-arrow-in-right"></i> Ingreso
                                 </button>
                                 
@@ -116,8 +121,8 @@
                                         </div>
                                         <div class="modal-body">
                                             <div class="mb-3">
-                                                <label class="form-label">Estado</label>
-                                                <select name="estado" class="form-control" required>
+                                                <label class="form-label" for="estadoIngreso{{ asistencia.id }}">Estado</label>
+                                                <select id="estadoIngreso{{ asistencia.id }}" name="estado" class="form-control estado-ingreso" data-motivo-target="motivoTardanza{{ asistencia.id }}" required>
                                                     <option value="presente" {% if asistencia.estado == 'presente' %}selected{% endif %}>Presente</option>
                                                     <option value="ausente" {% if asistencia.estado == 'ausente' %}selected{% endif %}>Ausente</option>
                                                     <option value="tardanza" {% if asistencia.estado == 'tardanza' %}selected{% endif %}>Tardanza</option>
@@ -133,9 +138,9 @@
                                                     {% endif %}
                                                 </div>
                                             </div>
-                                            <div class="mb-3">
-                                                <label class="form-label">Motivo (opcional)</label>
-                                                <textarea name="motivo_ausencia" class="form-control" rows="2">{{ asistencia.motivo_ausencia }}</textarea>
+                                            <div id="motivoTardanza{{ asistencia.id }}" class="mb-3" {% if asistencia.estado != 'tardanza' %}hidden{% endif %}>
+                                                <label class="form-label" for="motivoIngreso{{ asistencia.id }}">Motivo de tardanza (opcional)</label>
+                                                <textarea id="motivoIngreso{{ asistencia.id }}" name="motivo_ausencia" class="form-control" rows="2" {% if asistencia.estado != 'tardanza' %}disabled{% endif %}>{{ asistencia.motivo_ausencia }}</textarea>
                                             </div>
                                         </div>
                                         <div class="modal-footer">
@@ -189,4 +194,22 @@
         {% endif %}
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    document.querySelectorAll('.estado-ingreso').forEach((estado) => {
+        const motivo = document.getElementById(estado.dataset.motivoTarget);
+        const campoMotivo = motivo.querySelector('textarea');
+
+        function actualizarCampoMotivo() {
+            const esTardanza = estado.value === 'tardanza';
+            motivo.hidden = !esTardanza;
+            campoMotivo.disabled = !esTardanza;
+        }
+
+        estado.addEventListener('change', actualizarCampoMotivo);
+        actualizarCampoMotivo();
+    });
+</script>
 {% endblock %}

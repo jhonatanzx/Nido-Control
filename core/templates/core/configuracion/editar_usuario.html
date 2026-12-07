@@ -46,7 +46,7 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label" for="usuario-aula">Aula de referencia <span class="text-danger">*</span></label>
+                        <label class="form-label" for="usuario-aula">Aula asignada <span class="text-danger">*</span></label>
                         <select id="usuario-aula" name="aula" class="form-select{% if form_errors.aula %} is-invalid{% endif %}" {% if form_data.rol == 'cuidadora' %}required{% else %}disabled{% endif %} aria-invalid="{% if form_errors.aula %}true{% else %}false{% endif %}">
                             <option value="" {% if not form_data.aula_id %}selected{% endif %}>{% if form_data.rol == 'admin' %}No aplica para administradores{% else %}Selecciona un aula{% endif %}</option>
                             {% for aula in aulas %}
@@ -54,7 +54,7 @@
                             {% endfor %}
                         </select>
                         {% if form_errors.aula %}<div class="required-field-warning">{{ form_errors.aula }}</div>{% endif %}
-                        <small id="usuario-aula-ayuda" class="text-muted">Aula de referencia; las cuidadoras tienen acceso a todas las aulas.</small>
+                        <small id="usuario-aula-ayuda" class="text-muted">Las cuidadoras solo podrán ver la información del aula asignada.</small>
                     </div>
 
                     <div class="mb-3">
@@ -93,7 +93,7 @@
         aulaUsuario.required = esCuidadora;
         aulaUsuario.disabled = !esCuidadora;
         aulaAyuda.textContent = esCuidadora
-            ? 'Aula de referencia; las cuidadoras tienen acceso a todas las aulas.'
+            ? 'Las cuidadoras solo podrán ver la información del aula asignada.'
             : 'No aplica para administradores.';
         opcionAulaVacia.textContent = esCuidadora
             ? 'Selecciona un aula'

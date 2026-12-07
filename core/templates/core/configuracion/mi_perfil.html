@@ -17,29 +17,44 @@
                     <div class="card-body">
                         <form method="post">
                             {% csrf_token %}
+                            {% if form_errors %}
+                                <div class="alert alert-danger" role="alert">
+                                    <strong>Completa todos los campos obligatorios:</strong>
+                                    <ul class="mb-0 mt-2">
+                                        {% for campo, error in form_errors.items %}
+                                            <li>{{ error }}</li>
+                                        {% endfor %}
+                                    </ul>
+                                </div>
+                            {% endif %}
                             <div class="mb-3">
                                 <label class="form-label">Nombre de Usuario</label>
                                 <input type="text" class="form-control" value="{{ user.username }}" disabled>
                             </div>
                             <div class="mb-3">
-                                <label class="form-label">Nombres</label>
-                                <input type="text" name="first_name" class="form-control" value="{{ user.first_name }}">
+                                <label class="form-label" for="perfil-nombres">Nombres <span class="text-danger">*</span></label>
+                                <input id="perfil-nombres" type="text" name="first_name" class="form-control{% if form_errors.first_name %} is-invalid{% endif %}" value="{{ form_data.first_name }}" required aria-invalid="{% if form_errors.first_name %}true{% else %}false{% endif %}">
+                                {% if form_errors.first_name %}<div class="required-field-warning">{{ form_errors.first_name }}</div>{% endif %}
                             </div>
                             <div class="mb-3">
-                                <label class="form-label">Apellidos</label>
-                                <input type="text" name="last_name" class="form-control" value="{{ user.last_name }}">
+                                <label class="form-label" for="perfil-apellidos">Apellidos <span class="text-danger">*</span></label>
+                                <input id="perfil-apellidos" type="text" name="last_name" class="form-control{% if form_errors.last_name %} is-invalid{% endif %}" value="{{ form_data.last_name }}" required aria-invalid="{% if form_errors.last_name %}true{% else %}false{% endif %}">
+                                {% if form_errors.last_name %}<div class="required-field-warning">{{ form_errors.last_name }}</div>{% endif %}
                             </div>
                             <div class="mb-3">
-                                <label class="form-label">Email</label>
-                                <input type="email" name="email" class="form-control" value="{{ user.email }}">
+                                <label class="form-label" for="perfil-email">Email <span class="text-danger">*</span></label>
+                                <input id="perfil-email" type="email" name="email" class="form-control{% if form_errors.email %} is-invalid{% endif %}" value="{{ form_data.email }}" required aria-invalid="{% if form_errors.email %}true{% else %}false{% endif %}">
+                                {% if form_errors.email %}<div class="required-field-warning">{{ form_errors.email }}</div>{% endif %}
                             </div>
                             <div class="mb-3">
-                                <label class="form-label">Teléfono</label>
-                                <input type="text" name="telefono" class="form-control" value="{{ user.telefono }}">
+                                <label class="form-label" for="perfil-telefono">Teléfono <span class="text-danger">*</span></label>
+                                <input id="perfil-telefono" type="text" name="telefono" class="form-control{% if form_errors.telefono %} is-invalid{% endif %}" value="{{ form_data.telefono }}" required aria-invalid="{% if form_errors.telefono %}true{% else %}false{% endif %}">
+                                {% if form_errors.telefono %}<div class="required-field-warning">{{ form_errors.telefono }}</div>{% endif %}
                             </div>
                             <div class="mb-3">
-                                <label class="form-label">Dirección</label>
-                                <textarea name="direccion" class="form-control" rows="2">{{ user.direccion }}</textarea>
+                                <label class="form-label" for="perfil-direccion">Dirección <span class="text-danger">*</span></label>
+                                <textarea id="perfil-direccion" name="direccion" class="form-control{% if form_errors.direccion %} is-invalid{% endif %}" rows="2" required aria-invalid="{% if form_errors.direccion %}true{% else %}false{% endif %}">{{ form_data.direccion }}</textarea>
+                                {% if form_errors.direccion %}<div class="required-field-warning">{{ form_errors.direccion }}</div>{% endif %}
                             </div>
                             <button type="submit" class="btn btn-primary">
                                 <i class="bi bi-save"></i> Guardar Cambios

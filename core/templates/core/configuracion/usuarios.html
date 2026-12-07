@@ -21,7 +21,7 @@
                             <th>Usuario</th>
                             <th>Email</th>
                             <th>Rol</th>
-                            <th>Aula de referencia</th>
+                            <th>Aula asignada</th>
                             <th>Teléfono</th>
                             <th>Estado</th>
                             <th>Acciones</th>
@@ -132,14 +132,14 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label" for="nuevo-usuario-aula">Aula de referencia</label>
+                        <label class="form-label" for="nuevo-usuario-aula">Aula asignada</label>
                         <select id="nuevo-usuario-aula" name="aula" class="form-select" required>
                             <option value="" selected disabled>Selecciona un aula</option>
                             {% for aula in aulas %}
                                 <option value="{{ aula.id }}">{{ aula.nombre }}</option>
                             {% endfor %}
                         </select>
-                        <small class="text-muted">Este dato organiza la asignación y no limita el acceso a otras aulas.</small>
+                        <small class="text-muted">Las cuidadoras solo podrán ver la información del aula asignada.</small>
                     </div>
                     <div class="mb-3">
                         <label class="form-label">Teléfono</label>

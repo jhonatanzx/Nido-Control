@@ -19,6 +19,7 @@ from django.utils import timezone
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 from xml.sax.saxutils import escape
+from .horarios import HORA_FIN_ASISTENCIA, HORA_INICIO_ASISTENCIA
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -209,7 +210,9 @@ def ninos_accesibles_por_usuario(user, queryset=None):
         return queryset
     if not es_cuidadora(user):
         return queryset.none()
-    return queryset
+    if user.aula_id is None:
+        return queryset.none()
+    return queryset.filter(aula_id=user.aula_id)
 
 
 def admin_required(view_func):
@@ -1254,6 +1257,10 @@ def editar_nino(request, nino_id):
 @cuidadora_required
 def asistencia_hoy(request):
     hoy = timezone.localdate()
+    hora_actual = timezone.localtime().time()
+    dentro_horario_ingreso = (
+        HORA_INICIO_ASISTENCIA <= hora_actual < HORA_FIN_ASISTENCIA
+    )
     es_admin = es_administrador(request.user)
     ninos = list(
         ninos_accesibles_por_usuario(
@@ -1273,6 +1280,13 @@ def asistencia_hoy(request):
 
     nino_ids = {nino.id for nino in ninos}
     asistencias_existentes = Asistencia.objects.filter(fecha=hoy).select_related('nino', 'nino__aula')
+    if not es_administrador(request.user):
+        if request.user.aula_id is None:
+            asistencias_existentes = asistencias_existentes.none()
+        else:
+            asistencias_existentes = asistencias_existentes.filter(
+                nino__aula_id=request.user.aula_id
+            )
     asistencias_existentes = list(asistencias_existentes)
     asistencias_por_nino = {
         asistencia.nino_id: asistencia for asistencia in asistencias_existentes
@@ -1288,10 +1302,16 @@ def asistencia_hoy(request):
             )
             asistencia = Asistencia(nino=nino, fecha=hoy, estado=estado)
         asistencia.puede_registrar_asistencia = es_admin or es_cuidadora(request.user)
+        asistencia.puede_registrar_ingreso = (
+            asistencia.puede_registrar_asistencia and dentro_horario_ingreso
+        )
         asistencias.append(asistencia)
     for asistencia in asistencias_existentes:
         if asistencia.nino_id not in nino_ids:
             asistencia.puede_registrar_asistencia = es_admin or es_cuidadora(request.user)
+            asistencia.puede_registrar_ingreso = (
+                asistencia.puede_registrar_asistencia and dentro_horario_ingreso
+            )
             asistencias.append(asistencia)
 
     context = {
@@ -1308,7 +1328,13 @@ def asistencia_hoy(request):
 def _asistencia_editable_por_usuario(request, asistencia_id):
     asistencias = Asistencia.objects.all()
     if not es_administrador(request.user):
-        asistencias = asistencias.filter(fecha=timezone.localdate())
+        if request.user.aula_id is None:
+            asistencias = asistencias.none()
+        else:
+            asistencias = asistencias.filter(
+                fecha=timezone.localdate(),
+                nino__aula_id=request.user.aula_id,
+            )
     return get_object_or_404(asistencias, id=asistencia_id)
 
 
@@ -1318,6 +1344,18 @@ def registrar_asistencia(request, asistencia_id):
     asistencia = _asistencia_editable_por_usuario(request, asistencia_id)
     
     if request.method == 'POST':
+        marca_ingreso = timezone.localtime()
+        if not (
+            HORA_INICIO_ASISTENCIA
+            <= marca_ingreso.time()
+            < HORA_FIN_ASISTENCIA
+        ):
+            messages.error(
+                request,
+                'El registro de asistencia solo está disponible entre las 8:00 a. m. y la 1:00 p. m.',
+            )
+            return redirect('asistencia_hoy')
+
         estado = request.POST.get('estado')
         if estado not in dict(Asistencia.ESTADOS):
             messages.error(request, 'Selecciona un estado de asistencia válido.')
@@ -1329,7 +1367,6 @@ def registrar_asistencia(request, asistencia_id):
         asistencia.usuario_registro = request.user
         
         if estado != 'ausente' and not asistencia.fecha_hora_ingreso and not asistencia.hora_ingreso:
-            marca_ingreso = timezone.localtime()
             asistencia.fecha = marca_ingreso.date()
             asistencia.hora_ingreso = marca_ingreso.time()
             asistencia.fecha_hora_ingreso = marca_ingreso
@@ -1476,7 +1513,9 @@ def bitacora_hoy(request):
             )
             bitacora.opciones_descanso = opciones_descanso
 
-    aulas = Aula.objects.all().order_by('nombre')
+    aulas = Aula.objects.order_by('nombre')
+    if not es_administrador(request.user):
+        aulas = aulas.filter(pk=request.user.aula_id)
     if not es_administrador(request.user):
         ninos = ninos_accesibles_por_usuario(
             request.user,
@@ -1828,6 +1867,11 @@ def reporte_pagos(request):
     _, fecha_fin, periodo, etiqueta_mes = rango
     fecha_corte = min(fecha_fin, hoy)
 
+    estado_pago = request.GET.get('estado', '').strip()
+    if estado_pago not in {'', 'al_dia', 'debe'}:
+        messages.error(request, 'Selecciona un estado de pago válido para el reporte.')
+        return redirect('generar_reportes')
+
     aula_id = request.GET.get('aula', '').strip()
     ninos = Nino.objects.filter(estado_matricula=True)
     aula_nombre = 'Todas las aulas'
@@ -1839,13 +1883,13 @@ def reporte_pagos(request):
         ninos = ninos.filter(aula=aula)
         aula_nombre = aula.nombre
 
-    ninos = ninos.select_related('aula').prefetch_related(
+    ninos = list(ninos.select_related('aula').prefetch_related(
         Prefetch(
             'pago_set',
             queryset=Pago.objects.filter(periodo=periodo).order_by('-pk'),
             to_attr='pagos_del_mes',
         )
-    ).order_by('apellidos', 'nombres')
+    ).order_by('apellidos', 'nombres'))
 
     for nino in ninos:
         nino.pago_del_mes = nino.pagos_del_mes[0] if nino.pagos_del_mes else None
@@ -1853,6 +1897,10 @@ def reporte_pagos(request):
             nino.pago_del_mes
             and nino.pago_del_mes.estado == 'pagado'
         )
+    if estado_pago == 'al_dia':
+        ninos = [nino for nino in ninos if nino.esta_al_dia]
+    elif estado_pago == 'debe':
+        ninos = [nino for nino in ninos if not nino.esta_al_dia]
 
     styles = getSampleStyleSheet()
     encabezados = [
@@ -1897,6 +1945,11 @@ def reporte_pagos(request):
         alignment=1,
         spaceAfter=12,
     )
+    estado_pago_etiqueta = {
+        '': 'Todos',
+        'al_dia': 'Al día',
+        'debe': 'Debe',
+    }[estado_pago]
     elements = [
         Paragraph('Reporte de pagos', title_style),
         Paragraph(
@@ -1905,6 +1958,10 @@ def reporte_pagos(request):
         ),
         Paragraph(f'Estado actualizado al: {fecha_corte.strftime("%d/%m/%Y")}', styles['Normal']),
         Paragraph(f'Aula: {escape(aula_nombre)}', styles['Normal']),
+        Paragraph(
+            f'Estado de pago: {estado_pago_etiqueta}',
+            styles['Normal'],
+        ),
         Spacer(1, 8),
         Paragraph(
             f'Al día: {sum(estados)} &nbsp;&nbsp; Deben: {len(estados) - sum(estados)}',
@@ -2831,17 +2888,47 @@ def cambiar_estado_usuario(request, usuario_id):
 @admin_required
 def mi_perfil(request):
     """Ver y editar perfil del usuario actual"""
+    campos = ('first_name', 'last_name', 'email', 'telefono', 'direccion')
     if request.method == 'POST':
-        request.user.first_name = request.POST.get('first_name', '')
-        request.user.last_name = request.POST.get('last_name', '')
-        request.user.email = request.POST.get('email', '')
-        request.user.telefono = request.POST.get('telefono', '')
-        request.user.direccion = request.POST.get('direccion', '')
+        form_data = {
+            campo: request.POST.get(campo, '').strip()
+            for campo in campos
+        }
+        form_errors = {
+            campo: 'Este campo es obligatorio.'
+            for campo, valor in form_data.items()
+            if not valor
+        }
+        if form_data['email']:
+            try:
+                validate_email(form_data['email'])
+            except ValidationError:
+                form_errors['email'] = 'Ingresa un correo electrónico válido.'
+
+        if form_errors:
+            return render(
+                request,
+                'core/configuracion/mi_perfil.html',
+                {'form_data': form_data, 'form_errors': form_errors},
+            )
+
+        for campo, valor in form_data.items():
+            setattr(request.user, campo, valor)
         request.user.save()
         messages.success(request, 'Perfil actualizado correctamente')
         return redirect('mi_perfil')
-    
-    return render(request, 'core/configuracion/mi_perfil.html')
+
+    return render(
+        request,
+        'core/configuracion/mi_perfil.html',
+        {
+            'form_data': {
+                campo: getattr(request.user, campo)
+                for campo in campos
+            },
+            'form_errors': {},
+        },
+    )
 
 
 @login_required

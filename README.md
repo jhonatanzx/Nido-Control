@@ -134,16 +134,18 @@ text
 
 ### Automatizar el registro de ausencias al cierre
 
-El comando `python manage.py marcar_ausentes` registra como ausentes a los niños matriculados que no tengan asistencia cuando se ejecute, a partir de las 5:00 p. m. (hora de Lima), de lunes a viernes. Es seguro ejecutarlo más de una vez.
+El registro de asistencia está disponible de 8:00 a. m. a 1:00 p. m. El comando `python manage.py marcar_ausentes` registra como ausentes a los niños matriculados que no tengan asistencia desde la 1:00 p. m. (hora de Lima), de lunes a viernes. Es seguro ejecutarlo más de una vez.
 
 Para ejecutarlo automáticamente en Windows, crea una tarea en el **Programador de tareas**:
 
-1. Selecciona **Crear tarea básica** y configura un desencadenador semanal de lunes a viernes a las 5:00 p. m.
+1. Selecciona **Crear tarea básica** y configura un desencadenador semanal de lunes a viernes a la 1:00 p. m.
 2. Como acción, selecciona **Iniciar un programa**.
 3. En **Programa o script**, indica la ruta completa al Python del entorno virtual, por ejemplo `%USERPROFILE%\Documents\Nido-control\venv\Scripts\python.exe`.
 4. En **Agregar argumentos**, escribe `manage.py marcar_ausentes`.
 5. En **Iniciar en**, indica la carpeta del proyecto, por ejemplo `%USERPROFILE%\Documents\Nido-control`.
 6. Guarda la tarea y usa **Ejecutar** para verificar que finalice correctamente.
+
+Si ya tenías una tarea configurada para las 5:00 p. m., actualiza su horario a la 1:00 p. m.
 
 ### Datos guardados por el ejecutable de Windows
 
@@ -385,4 +387,5 @@ Este proyecto es de uso educativo y está desarrollado para la gestión de guard
 
 **NidoControl - Gestión sencilla, cuidado organizado y entrega segura**
 ## 🎥 Video de demostración
-[![Demostración de NidoControl](https://img.youtube.com/vi/qr-Lsicz00Y/0.jpg)](https://www.youtube.com/watch?v=qr-Lsicz00Y)
+
+https://github.com/user-attachments/assets/53eddbe6-f0ca-438b-83f5-f085a032d8f5
