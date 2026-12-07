@@ -384,3 +384,5 @@ Este proyecto es de uso educativo y está desarrollado para la gestión de guard
 ---
 
 **NidoControl - Gestión sencilla, cuidado organizado y entrega segura**
+## 🎥 Video de demostración
+<video src="static/videos/VideoNido.mp4" controls width="600"></video>
