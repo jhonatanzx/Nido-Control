@@ -22,7 +22,9 @@ from xml.sax.saxutils import escape
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.platypus import Image as PDFImage
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from django.views.decorators.http import require_POST
 from .models import *
 from .forms import *
 
@@ -188,7 +190,7 @@ def fecha_nacimiento_invalida(valor):
 
 
 def telefono_usuario_invalido(valor):
-    return bool(valor) and not re.fullmatch(r'[0-9]{1,9}', valor)
+    return not re.fullmatch(r'[0-9]{9}', valor)
 
 
 def es_administrador(user):
@@ -207,9 +209,7 @@ def ninos_accesibles_por_usuario(user, queryset=None):
         return queryset
     if not es_cuidadora(user):
         return queryset.none()
-    if user.aula_id is None:
-        return queryset.none()
-    return queryset.filter(aula_id=user.aula_id)
+    return queryset
 
 
 def admin_required(view_func):
@@ -219,6 +219,8 @@ def admin_required(view_func):
             return redirect('login')
         if not es_administrador(request.user):
             messages.error(request, 'No tienes permisos de administrador para acceder a esta sección.')
+            if es_cuidadora(request.user):
+                return redirect('asistencia_hoy')
             return redirect('dashboard')
         return view_func(request, *args, **kwargs)
     return _wrapped
@@ -303,6 +305,9 @@ def logout_view(request):
 
 @login_required
 def dashboard(request):
+    if es_cuidadora(request.user) and not es_administrador(request.user):
+        return redirect('asistencia_hoy')
+
     ensure_default_aulas()
     hoy = timezone.now().date()
 
@@ -459,7 +464,7 @@ def dashboard(request):
 @login_required
 @cuidadora_required
 def entrega_segura(request):
-    hoy = timezone.now().date()
+    hoy = timezone.localdate()
     entregas_hoy = RegistroEntrega.objects.filter(fecha=hoy).select_related(
         'nino', 'apoderado', 'persona_entrega'
     )
@@ -476,6 +481,29 @@ def entrega_segura(request):
     entregas_por_nino = {entrega.nino_id: entrega for entrega in entregas_hoy}
     for nino in ninos_para_entrega:
         nino.entrega_hoy = entregas_por_nino.get(nino.id)
+        nino.responsables_entrega = [
+            {
+                'tipo': 'apoderado',
+                'id': apoderado.id,
+                'nombres': apoderado.nombres,
+                'parentesco': apoderado.get_parentesco_display(),
+                'documento': apoderado.documento,
+                'dni_valido': bool(re.fullmatch(r'[0-9]{8}', apoderado.documento)),
+            }
+            for apoderado in nino.apoderados.all()
+            if apoderado.estado
+        ] + [
+            {
+                'tipo': 'autorizado',
+                'id': autorizado.id,
+                'nombres': autorizado.nombres,
+                'parentesco': autorizado.parentesco,
+                'documento': autorizado.documento,
+                'dni_valido': bool(re.fullmatch(r'[0-9]{8}', autorizado.documento)),
+            }
+            for autorizado in nino.autorizados.all()
+            if autorizado.estado
+        ]
 
     return render(request, 'core/entrega_segura.html', {
         'ninos_para_entrega': ninos_para_entrega,
@@ -493,7 +521,7 @@ def registrar_entrega(request, nino_id):
         ),
         id=nino_id,
     )
-    hoy = timezone.now().date()
+    hoy = timezone.localdate()
 
     if request.method == 'POST':
         if RegistroEntrega.objects.filter(nino=nino, fecha=hoy).exists():
@@ -507,38 +535,67 @@ def registrar_entrega(request, nino_id):
             messages.error(request, 'No se puede entregar un niño sin asistencia registrada hoy')
             return redirect('entrega_segura')
 
-        documento = request.POST.get('documento', '').strip()
-        if not re.fullmatch(r'[0-9]{8}', documento):
-            messages.error(request, 'El DNI de quien recoge debe contener exactamente 8 dígitos numéricos.')
+        accion = request.POST.get('accion', '')
+        tipo_responsable = request.POST.get('responsable_tipo', '')
+        responsable_id = request.POST.get('responsable_id', '').strip()
+
+        if accion == 'no_coincide':
+            messages.error(request, 'El DNI no coincide. No se autorizó la entrega.')
             return redirect('entrega_segura')
 
-        apoderado = Apoderado.objects.filter(
-            nino=nino, documento=documento, estado=True
-        ).first()
-        autorizado = PersonaAutorizada.objects.filter(
-            nino=nino, documento=documento, estado=True
-        ).first()
-        persona = apoderado or autorizado
-
-        if not persona:
-            messages.error(request, 'DNI no coincide con una persona autorizada. El niño no fue entregado')
+        if accion != 'aceptar' or not responsable_id.isdecimal():
+            messages.error(request, 'Selecciona un responsable registrado para autorizar la entrega.')
             return redirect('entrega_segura')
 
-        RegistroEntrega.objects.create(
-            nino=nino,
-            apoderado=apoderado,
-            persona_entrega=autorizado,
-            nombre_persona=persona.nombres,
-            documento_verificado=documento,
-            usuario_verifica=request.user,
-            observaciones=f'Parentesco: {persona.parentesco}',
-        )
+        apoderado = None
+        autorizado = None
+        if tipo_responsable == 'apoderado':
+            apoderado = Apoderado.objects.filter(
+                pk=responsable_id,
+                nino=nino,
+                estado=True,
+            ).first()
+            persona = apoderado
+        elif tipo_responsable == 'autorizado':
+            autorizado = PersonaAutorizada.objects.filter(
+                pk=responsable_id,
+                nino=nino,
+                estado=True,
+            ).first()
+            persona = autorizado
+        else:
+            persona = None
+
+        if persona is None:
+            messages.error(request, 'El responsable seleccionado no está autorizado para este niño.')
+            return redirect('entrega_segura')
+
+        if not re.fullmatch(r'[0-9]{8}', persona.documento):
+            messages.error(request, 'El responsable no tiene un DNI válido registrado; no se puede autorizar la entrega.')
+            return redirect('entrega_segura')
+
+        with transaction.atomic():
+            RegistroEntrega.objects.create(
+                nino=nino,
+                apoderado=apoderado,
+                persona_entrega=autorizado,
+                nombre_persona=persona.nombres,
+                documento_verificado=persona.documento,
+                usuario_verifica=request.user,
+                observaciones=f'Parentesco: {persona.parentesco}',
+            )
+            if not asistencia.fecha_hora_salida and not asistencia.hora_salida:
+                marca_salida = timezone.localtime()
+                asistencia.hora_salida = marca_salida.time()
+                asistencia.fecha_hora_salida = marca_salida
+                asistencia.save(update_fields=['hora_salida', 'fecha_hora_salida'])
+
         messages.success(request, f'Entrega de {nino.nombre_completo} finalizada con éxito')
 
     return redirect('entrega_segura')
 
 @login_required
-@cuidadora_required
+@admin_required
 def lista_ninos(request):
     puede_gestionar_estado = es_administrador(request.user)
     mostrar_inactivos = (
@@ -668,7 +725,7 @@ def cambiar_estado_pago(request, nino_id):
         fecha_periodo = date.fromisoformat(f'{periodo}-01')
         if fecha_periodo.strftime('%Y-%m') != periodo or fecha_periodo.year > timezone.localdate().year:
             raise ValueError
-        fecha_corte = date(fecha_periodo.year, fecha_perioda.month, int(dia))
+        fecha_corte = date(fecha_periodo.year, fecha_periodo.month, int(dia))
     except ValueError:
         messages.error(request, 'Selecciona una fecha válida. No se permiten años posteriores al actual.')
         return redirect('lista_pagos')
@@ -827,8 +884,226 @@ def registrar_nino(request):
         contexto,
     )
 
+
 @login_required
-@cuidadora_required
+@admin_required
+@require_POST
+def imprimir_ficha_inscripcion(request):
+    def campo(etiqueta, valor):
+        contenido = escape(valor.strip()) if valor else '________________'
+        return Paragraph(f'<b>{etiqueta}:</b> {contenido}', estilo_campo)
+
+    nino = {
+        'nombres': request.POST.get('nombres', '').strip(),
+        'apellidos': request.POST.get('apellidos', '').strip(),
+        'fecha_nacimiento': request.POST.get('fecha_nacimiento', '').strip(),
+    }
+    apoderados = [
+        {
+            campo: request.POST.get(f'apoderado_{indice}_{campo}', '').strip()
+            for campo in ('nombres', 'documento', 'telefono', 'direccion')
+        }
+        for indice in (1, 2)
+    ]
+
+    try:
+        fecha_nacimiento = date.fromisoformat(nino['fecha_nacimiento'])
+        fecha_nacimiento_texto = fecha_nacimiento.strftime('%d/%m/%Y')
+    except ValueError:
+        fecha_nacimiento_texto = '________________'
+    edad = edad_desde_fecha_nacimiento(nino['fecha_nacimiento'])
+
+    foto = request.FILES.get('foto')
+    foto_contenido = None
+    if foto:
+        try:
+            validar_foto_jpg(foto)
+        except ValidationError as error:
+            return HttpResponse(
+                'No se pudo incluir la foto: ' + ' '.join(error.messages),
+                status=400,
+                content_type='text/plain; charset=utf-8',
+            )
+        foto.seek(0)
+        foto_contenido = BytesIO(foto.read())
+
+    buffer = BytesIO()
+    ancho_util = A4[0] - 80
+    estilos = getSampleStyleSheet()
+    estilo_titulo = ParagraphStyle(
+        'FichaInscripcionTitulo',
+        parent=estilos['Heading1'],
+        fontName='Helvetica-Bold',
+        fontSize=15,
+        alignment=1,
+        textColor=colors.HexColor('#24476B'),
+        spaceAfter=12,
+    )
+    estilo_seccion = ParagraphStyle(
+        'FichaInscripcionSeccion',
+        parent=estilos['Heading2'],
+        fontName='Helvetica-Bold',
+        fontSize=11,
+        textColor=colors.HexColor('#24476B'),
+        spaceBefore=8,
+        spaceAfter=5,
+    )
+    estilo_campo = ParagraphStyle(
+        'FichaInscripcionCampo',
+        parent=estilos['BodyText'],
+        fontSize=9,
+        leading=12,
+    )
+    estilo_acuerdo = ParagraphStyle(
+        'FichaInscripcionAcuerdo',
+        parent=estilos['BodyText'],
+        fontSize=8.5,
+        leading=10.5,
+        spaceAfter=4,
+    )
+    logo = PDFImage(
+        str(settings.BASE_DIR / 'static' / 'images' / 'logo-pecositos.png'),
+        width=48,
+        height=48,
+        kind='proportional',
+    )
+    encabezado = Table(
+        [[Paragraph('FICHA DE INSCRIPCIÓN PECOSITAS', estilo_titulo), logo]],
+        colWidths=[ancho_util - 56, 56],
+    )
+    encabezado.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+
+    if foto_contenido:
+        foto_flowable = PDFImage(
+            foto_contenido,
+            width=72,
+            height=86,
+            kind='proportional',
+        )
+    else:
+        foto_flowable = Paragraph('FOTO', estilo_campo)
+
+    detalle_alumno = Table(
+        [
+            [campo('NOMBRES', nino['nombres']), campo('DNI', '')],
+            [
+                campo('APELLIDOS', nino['apellidos']),
+                campo('EDAD', f'{edad} años' if edad is not None else ''),
+            ],
+            [campo('F/N', fecha_nacimiento_texto), ''],
+        ],
+        colWidths=[(ancho_util - 96) * 0.68, (ancho_util - 96) * 0.32],
+    )
+    detalle_alumno.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    datos_alumno = Table(
+        [[foto_flowable, detalle_alumno]],
+        colWidths=[96, ancho_util - 96],
+    )
+    datos_alumno.setStyle(TableStyle([
+        ('BOX', (0, 0), (0, 0), 0.6, colors.HexColor('#8A9BAD')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('ALIGN', (0, 0), (0, 0), 'CENTER'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+    ]))
+
+    primer_apoderado, segundo_apoderado = apoderados
+    telefono = primer_apoderado['telefono'] or segundo_apoderado['telefono']
+    direccion = primer_apoderado['direccion'] or segundo_apoderado['direccion']
+    datos_familiares = Table(
+        [
+            [
+                campo('MAMÁ / APODERADO 1', primer_apoderado['nombres']),
+                campo('DNI', primer_apoderado['documento']),
+            ],
+            [
+                campo('PAPÁ / APODERADO 2', segundo_apoderado['nombres']),
+                campo('DNI', segundo_apoderado['documento']),
+            ],
+            [campo('TELÉFONO', telefono), campo('DIRECCIÓN', direccion)],
+        ],
+        colWidths=[ancho_util * 0.67, ancho_util * 0.33],
+    )
+    datos_familiares.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+    ]))
+
+    declarante = primer_apoderado if primer_apoderado['nombres'] else segundo_apoderado
+    acuerdos = [
+        'Brindar información actualizada sobre los datos personales de mi niño/a y míos, tales como: dirección, teléfono, datos de personas autorizadas de mi niño/a o de la institución en caso de fuerza mayor, queda entendido que debo comunicar al personal directivo el retiro del menor con personas autorizadas.',
+        'Informar a la maestra o auxiliar antes del ingreso del menor sobre alguna situación que requiera observación o mayor cuidado de mi menor hijo/a.',
+        'Me comprometo a llevarlo y recogerlo diariamente en el horario establecido.',
+        'Llevar una muda de ropa para el niño, que consiste en un pantalón o vestido, un polo y ropa interior, un par de medias o dos pañales desechables según sea el caso.',
+        'Me comprometo a enviar la lonchera saludable.',
+        'Debo pagar la mensualidad, entendiendo que en caso de enfermedad, viajes, traslados residenciales y cualquier falta no es causal de devolución del dinero.',
+        'Tengo el compromiso de cancelar el material escolar, en los pagos que sean acordados con la dirección.',
+        'Me comprometo a informar al personal directivo, o docentes de la guardería si mi hijo/a posee una condición médica que requiera farmacológico, para poder brindarle una atención adecuada, en cuanto a administración de medicamentos.',
+        'Autorizo el uso de imagen de mi menor hijo en actividades en competencia de la institución para su publicación. (MARQUE)',
+    ]
+    elementos = [
+        encabezado,
+        Paragraph('DATOS DEL ALUMNO', estilo_seccion),
+        datos_alumno,
+        Spacer(1, 5),
+        Paragraph('DATOS FAMILIARES', estilo_seccion),
+        datos_familiares,
+        Spacer(1, 6),
+        Paragraph(
+            f'YO {escape(declarante["nombres"].strip()) or "________________"}'
+            f', Identificado con N° DNI {escape(declarante["documento"].strip()) or "________________"}, '
+            'Declaro que la información suministrada es fidedigna así mismo me comprometo '
+            'a cumplir con los siguientes acuerdos:',
+            estilo_acuerdo,
+        ),
+    ]
+    elementos.extend(
+        Paragraph(f'{indice}. {escape(acuerdo)}', estilo_acuerdo)
+        for indice, acuerdo in enumerate(acuerdos, start=1)
+    )
+    elementos.extend([
+        Spacer(1, 4),
+        Paragraph('<b>AUTORIZACIÓN DE USO DE IMAGEN:</b>', estilo_campo),
+        Paragraph('SI (______) &nbsp;&nbsp;&nbsp; NO (______ )', estilo_campo),
+        Spacer(1, 10),
+        Paragraph('<b>FIRMA DE LA MADRE/PADRE:</b>', estilo_campo),
+        Spacer(1, 28),
+        Paragraph('____________________________________________', estilo_campo),
+    ])
+
+    documento = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=40,
+        leftMargin=40,
+        topMargin=30,
+        bottomMargin=30,
+        title='Ficha de inscripción Pecositas',
+    )
+    documento.build(elementos)
+
+    response = HttpResponse(buffer.getvalue(), content_type='application/pdf')
+    response['Content-Disposition'] = 'inline; filename="ficha_inscripcion.pdf"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@login_required
+@admin_required
 def detalle_nino(request, nino_id):
     nino = get_object_or_404(
         ninos_accesibles_por_usuario(request.user, Nino.objects.filter(pk=nino_id)),
@@ -976,7 +1251,7 @@ def editar_nino(request, nino_id):
     )
 
 @login_required
-@admin_required
+@cuidadora_required
 def asistencia_hoy(request):
     hoy = timezone.localdate()
     es_admin = es_administrador(request.user)
@@ -988,10 +1263,7 @@ def asistencia_hoy(request):
     )
 
     for nino in ninos:
-        puede_registrar = es_admin or (
-            request.user.aula_id is not None
-            and nino.aula_id == request.user.aula_id
-        )
+        puede_registrar = es_admin or es_cuidadora(request.user)
         if puede_registrar:
             Asistencia.objects.get_or_create(
                 nino=nino,
@@ -1001,11 +1273,6 @@ def asistencia_hoy(request):
 
     nino_ids = {nino.id for nino in ninos}
     asistencias_existentes = Asistencia.objects.filter(fecha=hoy).select_related('nino', 'nino__aula')
-    if not es_admin:
-        if request.user.aula_id is None:
-            asistencias_existentes = asistencias_existentes.none()
-        else:
-            asistencias_existentes = asistencias_existentes.filter(nino__aula_id=request.user.aula_id)
     asistencias_existentes = list(asistencias_existentes)
     asistencias_por_nino = {
         asistencia.nino_id: asistencia for asistencia in asistencias_existentes
@@ -1016,25 +1283,15 @@ def asistencia_hoy(request):
         if asistencia is None:
             estado = (
                 'ausente'
-                if es_admin
-                or (
-                    request.user.aula_id is not None
-                    and nino.aula_id == request.user.aula_id
-                )
+                if es_admin or es_cuidadora(request.user)
                 else 'sin_registro'
             )
             asistencia = Asistencia(nino=nino, fecha=hoy, estado=estado)
-        asistencia.puede_registrar_asistencia = es_admin or (
-            request.user.aula_id is not None
-            and nino.aula_id == request.user.aula_id
-        )
+        asistencia.puede_registrar_asistencia = es_admin or es_cuidadora(request.user)
         asistencias.append(asistencia)
     for asistencia in asistencias_existentes:
         if asistencia.nino_id not in nino_ids:
-            asistencia.puede_registrar_asistencia = es_admin or (
-                request.user.aula_id is not None
-                and asistencia.nino.aula_id == request.user.aula_id
-            )
+            asistencia.puede_registrar_asistencia = es_admin or es_cuidadora(request.user)
             asistencias.append(asistencia)
 
     context = {
@@ -1051,13 +1308,7 @@ def asistencia_hoy(request):
 def _asistencia_editable_por_usuario(request, asistencia_id):
     asistencias = Asistencia.objects.all()
     if not es_administrador(request.user):
-        if request.user.aula_id is None:
-            asistencias = asistencias.none()
-        else:
-            asistencias = asistencias.filter(
-                nino__aula_id=request.user.aula_id,
-                fecha=timezone.localdate(),
-            )
+        asistencias = asistencias.filter(fecha=timezone.localdate())
     return get_object_or_404(asistencias, id=asistencia_id)
 
 
@@ -1111,7 +1362,11 @@ def registrar_salida(request, asistencia_id):
 @cuidadora_required
 def bitacora_hoy(request):
     hoy = timezone.localdate()
-    if 'fecha_desde' not in request.GET and 'fecha_hasta' not in request.GET:
+    limpiar_filtros = request.GET.get('limpiar') == '1'
+    if limpiar_filtros:
+        fecha_desde_parametro = ''
+        fecha_hasta_parametro = ''
+    elif 'fecha_desde' not in request.GET and 'fecha_hasta' not in request.GET:
         fecha_desde_parametro = hoy.isoformat()
         fecha_hasta_parametro = hoy.isoformat()
     else:
@@ -1140,27 +1395,23 @@ def bitacora_hoy(request):
         and (fecha_hasta is None or hoy <= fecha_hasta)
     )
     if incluye_hoy:
-        ninos_activos = Nino.objects.filter(estado_matricula=True)
-        if not es_administrador(request.user):
-            if request.user.aula_id is None:
-                ninos_activos = ninos_activos.none()
-            else:
-                ninos_activos = ninos_activos.filter(aula_id=request.user.aula_id)
+        ninos_activos = ninos_accesibles_por_usuario(
+            request.user,
+            Nino.objects.filter(estado_matricula=True),
+        )
         for nino in ninos_activos:
             Bitacora.objects.get_or_create(nino=nino, fecha=hoy)
 
     bitacoras = Bitacora.objects.select_related('nino', 'nino__aula')
     if not es_administrador(request.user):
-        if request.user.aula_id is None:
-            bitacoras = bitacoras.none()
-        else:
-            bitacoras = bitacoras.filter(nino__aula_id=request.user.aula_id)
+        ninos_visibles = ninos_accesibles_por_usuario(request.user, Nino.objects.all())
+        bitacoras = bitacoras.filter(nino__in=ninos_visibles)
     if fecha_desde:
         bitacoras = bitacoras.filter(fecha__gte=fecha_desde)
     if fecha_hasta:
         bitacoras = bitacoras.filter(fecha__lte=fecha_hasta)
 
-    nino_parametro = request.GET.get('nino', '').strip()
+    nino_parametro = '' if limpiar_filtros else request.GET.get('nino', '').strip()
     if nino_parametro:
         if nino_parametro.isdigit():
             bitacoras = bitacoras.filter(nino_id=int(nino_parametro))
@@ -1168,7 +1419,7 @@ def bitacora_hoy(request):
             messages.error(request, 'El filtro de niño no es válido.')
             nino_parametro = ''
 
-    aula_parametro = request.GET.get('aula', '').strip()
+    aula_parametro = '' if limpiar_filtros else request.GET.get('aula', '').strip()
     if aula_parametro:
         if aula_parametro.isdigit():
             bitacoras = bitacoras.filter(nino__aula_id=int(aula_parametro))
@@ -1176,7 +1427,7 @@ def bitacora_hoy(request):
             messages.error(request, 'El filtro de aula no es válido.')
             aula_parametro = ''
 
-    estado_animo_parametro = request.GET.get('estado_animo', '').strip()
+    estado_animo_parametro = '' if limpiar_filtros else request.GET.get('estado_animo', '').strip()
     if estado_animo_parametro:
         estados_validos = dict(Bitacora.ESTADOS_ANIMO)
         if estado_animo_parametro in estados_validos:
@@ -1196,10 +1447,7 @@ def bitacora_hoy(request):
         for menu in menus_desayuno:
             menus_por_fecha.setdefault(menu.fecha, []).append(menu)
         for bitacora in bitacoras:
-            bitacora.puede_gestionar = es_administrador(request.user) or (
-                request.user.aula_id is not None
-                and bitacora.nino.aula_id == request.user.aula_id
-            )
+            bitacora.puede_gestionar = es_administrador(request.user) or es_cuidadora(request.user)
             bitacora.menus_desayuno = menus_por_fecha.get(bitacora.fecha, [])
             lineas_alimentacion = bitacora.alimentacion.splitlines()
             bitacora.desayunos_seleccionados = [
@@ -1230,12 +1478,10 @@ def bitacora_hoy(request):
 
     aulas = Aula.objects.all().order_by('nombre')
     if not es_administrador(request.user):
-        if request.user.aula_id is None:
-            aulas = Aula.objects.none()
-            ninos = Nino.objects.none()
-        else:
-            aulas = aulas.filter(pk=request.user.aula_id)
-            ninos = ninos_accesibles_por_usuario(request.user, Nino.objects.all()).order_by('apellidos', 'nombres')
+        ninos = ninos_accesibles_por_usuario(
+            request.user,
+            Nino.objects.all(),
+        ).order_by('apellidos', 'nombres')
     else:
         ninos = Nino.objects.all().order_by('apellidos', 'nombres')
 
@@ -1261,10 +1507,8 @@ def bitacora_hoy(request):
 def registrar_bitacora(request, bitacora_id):
     bitacoras = Bitacora.objects.select_related('nino')
     if not es_administrador(request.user):
-        if request.user.aula_id is None:
-            bitacoras = bitacoras.none()
-        else:
-            bitacoras = bitacoras.filter(nino__aula_id=request.user.aula_id)
+        ninos_visibles = ninos_accesibles_por_usuario(request.user, Nino.objects.all())
+        bitacoras = bitacoras.filter(nino__in=ninos_visibles)
     bitacora = get_object_or_404(bitacoras, id=bitacora_id)
     
     if request.method == 'POST':
@@ -1315,7 +1559,7 @@ def registrar_bitacora(request, bitacora_id):
 
 
 @login_required
-@cuidadora_required
+@admin_required
 def menu_diario(request):
     fecha_parametro = request.GET.get('fecha', '')
     try:
@@ -2450,60 +2694,99 @@ def editar_usuario(request, usuario_id):
     if request.method == 'POST':
         username = request.POST.get('username', '').strip()
         email = request.POST.get('email', '').strip()
-        rol = request.POST.get('rol', usuario.rol)
+        rol = request.POST.get('rol', '').strip()
         telefono = request.POST.get('telefono', '').strip()
         password = request.POST.get('password', '').strip()
         aula_id = request.POST.get('aula', '').strip()
+        errores = {}
+        form_data = {
+            'username': username,
+            'email': email,
+            'rol': rol,
+            'aula_id': aula_id,
+            'telefono': telefono,
+        }
+        if not username:
+            errores['username'] = 'El nombre de usuario es obligatorio.'
+        elif Usuario.objects.filter(username=username).exclude(id=usuario.id).exists():
+            errores['username'] = 'Ya existe otro usuario con ese nombre.'
+
+        if not email:
+            errores['email'] = 'El correo electrónico es obligatorio.'
+        else:
+            try:
+                validate_email(email)
+            except ValidationError:
+                errores['email'] = 'Ingresa un correo electrónico válido.'
+
+        if rol not in dict(Usuario.ROLES):
+            errores['rol'] = 'Selecciona un rol válido.'
 
         if telefono_usuario_invalido(telefono):
-            messages.error(request, 'El teléfono debe contener solo números y un máximo de 9 dígitos.')
-            return redirect('editar_usuario', usuario_id=usuario.id)
+            errores['telefono'] = 'El teléfono debe contener exactamente 9 dígitos numéricos.'
 
-        if not username:
-            messages.error(request, 'El nombre de usuario es obligatorio.')
-            return redirect('editar_usuario', usuario_id=usuario.id)
-
-        if Usuario.objects.filter(username=username).exclude(id=usuario.id).exists():
-            messages.error(request, 'Ya existe otro usuario con ese nombre.')
-            return redirect('editar_usuario', usuario_id=usuario.id)
-
-        if password and len(password) < 8:
-            messages.error(request, 'La contraseña debe tener al menos 8 caracteres.')
-            return redirect('editar_usuario', usuario_id=usuario.id)
+        if not password:
+            errores['password'] = 'La contraseña es obligatoria al editar el usuario.'
+        elif len(password) < 8:
+            errores['password'] = 'La contraseña debe tener al menos 8 caracteres.'
 
         aula = None
-        if aula_id:
-            aula = (
-                Aula.objects.filter(pk=int(aula_id)).first()
-                if aula_id.isdecimal()
-                else None
+        if rol == 'cuidadora':
+            if not aula_id:
+                errores['aula'] = 'Selecciona un aula para la cuidadora.'
+            elif not aula_id.isdecimal():
+                errores['aula'] = 'Selecciona un aula válida.'
+            else:
+                aula = Aula.objects.filter(pk=int(aula_id)).first()
+                if aula is None:
+                    errores['aula'] = 'Selecciona un aula válida.'
+
+        if errores:
+            return render(
+                request,
+                'core/configuracion/editar_usuario.html',
+                {
+                    'usuario': usuario,
+                    'aulas': Aula.objects.order_by('nombre'),
+                    'form_data': form_data,
+                    'form_errors': errores,
+                },
             )
-            if aula is None:
-                messages.error(request, 'Selecciona un aula válida.')
-                return redirect('editar_usuario', usuario_id=usuario.id)
 
         usuario.username = username
         usuario.email = email
         usuario.rol = rol
         usuario.aula = aula if rol == 'cuidadora' else None
         usuario.telefono = telefono
+        usuario.set_password(password)
         if rol == 'admin':
             usuario.is_staff = True
             usuario.is_superuser = True
         else:
             usuario.is_staff = False
             usuario.is_superuser = False
-        if password:
-            usuario.set_password(password)
         usuario.save()
 
         messages.success(request, f'Usuario "{usuario.username}" actualizado correctamente')
         return redirect('lista_usuarios')
 
+    form_data = {
+        'username': usuario.username,
+        'email': usuario.email,
+        'rol': usuario.rol,
+        'aula_id': str(usuario.aula_id or ''),
+        'telefono': usuario.telefono,
+    }
+
     return render(
         request,
         'core/configuracion/editar_usuario.html',
-        {'usuario': usuario, 'aulas': Aula.objects.order_by('nombre')},
+        {
+            'usuario': usuario,
+            'aulas': Aula.objects.order_by('nombre'),
+            'form_data': form_data,
+            'form_errors': {},
+        },
     )
 
 
@@ -2545,7 +2828,7 @@ def cambiar_estado_usuario(request, usuario_id):
 
 
 @login_required
-@cuidadora_required
+@admin_required
 def mi_perfil(request):
     """Ver y editar perfil del usuario actual"""
     if request.method == 'POST':
@@ -2562,7 +2845,7 @@ def mi_perfil(request):
 
 
 @login_required
-@cuidadora_required
+@admin_required
 def cambiar_password(request):
     """Cambiar contraseña del usuario actual"""
     if request.method == 'POST':

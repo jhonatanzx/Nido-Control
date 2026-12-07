@@ -21,7 +21,7 @@
                             <th>Usuario</th>
                             <th>Email</th>
                             <th>Rol</th>
-                            <th>Aula asignada</th>
+                            <th>Aula de referencia</th>
                             <th>Teléfono</th>
                             <th>Estado</th>
                             <th>Acciones</th>
@@ -132,7 +132,7 @@
                         </select>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label" for="nuevo-usuario-aula">Aula asignada</label>
+                        <label class="form-label" for="nuevo-usuario-aula">Aula de referencia</label>
                         <select id="nuevo-usuario-aula" name="aula" class="form-select" required>
                             <option value="" selected disabled>Selecciona un aula</option>
                             {% for aula in aulas %}

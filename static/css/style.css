@@ -1244,6 +1244,40 @@ main.container {
     background: linear-gradient(100deg, #7047ca, #d9327b);
 }
 
+.btn,
+.btn-login {
+    display: inline-flex;
+    min-height: 42px;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    padding: 0.6rem 1rem;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 0.9rem;
+    font-weight: 700;
+    line-height: 1.2;
+    text-align: center;
+    vertical-align: middle;
+}
+
+.btn.btn-sm {
+    min-height: 34px;
+    padding: 0.4rem 0.8rem;
+    font-size: 0.82rem;
+}
+
+.btn i,
+.btn-login i {
+    line-height: 1;
+}
+
+.btn:hover:not(:disabled):not(.disabled),
+.btn-login:hover:not(:disabled):not(.disabled) {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-sm);
+}
+
 body.dark-mode {
     background: #1b2034;
     color: #e5e8f5;
@@ -1567,6 +1601,38 @@ body:not(.dark-mode) .input-group-text {
 
 body:not(.dark-mode) .form-control::placeholder {
     color: #788695;
+}
+
+.required-field-warning {
+    margin-top: 0.4rem;
+    padding: 0.45rem 0.7rem;
+    border: 1px solid #f1aeb5;
+    border-radius: 0.5rem;
+    background: #f8d7da;
+    color: #842029;
+    font-size: 0.875rem;
+}
+
+body:not(.dark-mode) .required-field-warning {
+    color: #842029 !important;
+}
+
+body:not(.dark-mode) .form-control.is-invalid,
+body:not(.dark-mode) .form-select.is-invalid {
+    border-color: #dc3545 !important;
+    background-color: #fff0f0 !important;
+}
+
+body.dark-mode .required-field-warning {
+    border-color: #842029;
+    background: #581e25;
+    color: #f8d7da;
+}
+
+body.dark-mode .form-control.is-invalid,
+body.dark-mode .form-select.is-invalid {
+    border-color: #dc3545 !important;
+    background-color: #3b2025 !important;
 }
 
 body:not(.dark-mode) a:not(.btn):not(.nav-link):not(.dropdown-item) {

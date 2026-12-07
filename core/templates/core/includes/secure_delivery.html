@@ -23,30 +23,33 @@
                                     <div class="small mb-3">
                                         <strong>Responsables registrados</strong>
                                         <ul class="mb-0 ps-3">
-                                            {% for apoderado in nino.apoderados.all %}
-                                                {% if apoderado.estado %}<li>{{ apoderado.nombres }} · {{ apoderado.get_parentesco_display }} · DNI {{ apoderado.documento }}</li>{% endif %}
-                                            {% endfor %}
-                                            {% for autorizado in nino.autorizados.all %}
-                                                {% if autorizado.estado %}<li>{{ autorizado.nombres }} · {{ autorizado.parentesco }} · DNI {{ autorizado.documento }}</li>{% endif %}
+                                            {% for responsable in nino.responsables_entrega %}
+                                                <li class="mb-3">
+                                                    <div>{{ responsable.nombres }} · {{ responsable.parentesco }} · DNI {{ responsable.documento }}</div>
+                                                    {% if not nino.entrega_hoy and puede_registrar_entrega %}
+                                                        <form method="post" action="{% url 'registrar_entrega' nino.id %}" class="d-flex flex-wrap gap-2 mt-2">
+                                                            {% csrf_token %}
+                                                            <input type="hidden" name="responsable_tipo" value="{{ responsable.tipo }}">
+                                                            <input type="hidden" name="responsable_id" value="{{ responsable.id }}">
+                                                            {% if responsable.dni_valido %}
+                                                                <button type="submit" name="accion" value="aceptar" class="btn btn-success btn-sm"><i class="bi bi-check2-circle"></i> Aceptar entrega</button>
+                                                            {% else %}
+                                                                <button type="button" class="btn btn-success btn-sm" disabled><i class="bi bi-check2-circle"></i> Aceptar entrega</button>
+                                                            {% endif %}
+                                                            <button type="submit" name="accion" value="no_coincide" class="btn btn-outline-danger btn-sm"><i class="bi bi-x-circle"></i> No coincide DNI</button>
+                                                        </form>
+                                                        {% if not responsable.dni_valido %}
+                                                            <small class="text-danger">No se puede autorizar: el DNI registrado no es válido.</small>
+                                                        {% endif %}
+                                                    {% endif %}
+                                                </li>
                                             {% endfor %}
                                         </ul>
-                                    </div>
-                                    {% if not nino.entrega_hoy %}
-                                        {% if puede_registrar_entrega %}
-                                        <form method="post" action="{% url 'registrar_entrega' nino.id %}" class="row g-2 align-items-end">
-                                            {% csrf_token %}
-                                            <div class="col-sm-7">
-                                                <label class="form-label small" for="documento-{{ nino.id }}">DNI de quien recoge</label>
-                                                <input id="documento-{{ nino.id }}" name="documento" type="text" class="form-control" inputmode="numeric" pattern="[0-9]{8}" minlength="8" maxlength="8" required autocomplete="off" placeholder="DNI de 8 dígitos" title="Ingresa exactamente 8 dígitos numéricos" oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 8)">
-                                            </div>
-                                            <div class="col-sm-5">
-                                                <button type="submit" class="btn btn-success w-100"><i class="bi bi-check2-circle"></i> Finalizar entrega</button>
-                                            </div>
-                                        </form>
-                                        {% else %}
-                                            <span class="text-muted">Solo lectura</span>
+                                        {% if not nino.responsables_entrega %}
+                                            <p class="text-danger mb-0">No hay responsables activos registrados; no se puede autorizar la entrega.</p>
                                         {% endif %}
-                                    {% else %}
+                                    </div>
+                                    {% if nino.entrega_hoy %}
                                         <div class="alert alert-success mb-0 py-2 small"><i class="bi bi-check-circle"></i> Recogido por <strong>{{ nino.entrega_hoy.nombre_persona }}</strong> · DNI {{ nino.entrega_hoy.documento_verificado }} a las {{ nino.entrega_hoy.hora|time:"H:i" }}</div>
                                     {% endif %}
                                 </div>

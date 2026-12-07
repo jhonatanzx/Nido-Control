@@ -13,45 +13,61 @@
             <div class="card-body">
                 <form method="post">
                     {% csrf_token %}
+                    {% if form_errors %}
+                        <div class="alert alert-danger" role="alert">
+                            <strong>Revisa los campos marcados:</strong>
+                            <ul class="mb-0 mt-2">
+                                {% for campo, error in form_errors.items %}
+                                    <li>{{ error }}</li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+                    {% endif %}
 
                     <div class="mb-3">
-                        <label class="form-label">Nombre de Usuario</label>
-                        <input type="text" name="username" value="{{ usuario.username }}" class="form-control" required>
+                        <label class="form-label" for="usuario-username">Nombre de usuario <span class="text-danger">*</span></label>
+                        <input id="usuario-username" type="text" name="username" value="{{ form_data.username }}" class="form-control{% if form_errors.username %} is-invalid{% endif %}" required aria-invalid="{% if form_errors.username %}true{% else %}false{% endif %}">
+                        {% if form_errors.username %}<div class="required-field-warning">{{ form_errors.username }}</div>{% endif %}
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Email</label>
-                        <input type="email" name="email" value="{{ usuario.email|default:'' }}" class="form-control">
+                        <label class="form-label" for="usuario-email">Email <span class="text-danger">*</span></label>
+                        <input id="usuario-email" type="email" name="email" value="{{ form_data.email }}" class="form-control{% if form_errors.email %} is-invalid{% endif %}" required aria-invalid="{% if form_errors.email %}true{% else %}false{% endif %}">
+                        {% if form_errors.email %}<div class="required-field-warning">{{ form_errors.email }}</div>{% endif %}
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Rol</label>
-                        <select name="rol" class="form-control">
-                            <option value="cuidadora" {% if usuario.rol == 'cuidadora' %}selected{% endif %}>Cuidadora</option>
-                            <option value="admin" {% if usuario.rol == 'admin' %}selected{% endif %}>Administrador</option>
+                        <label class="form-label" for="usuario-rol">Rol <span class="text-danger">*</span></label>
+                        <select id="usuario-rol" name="rol" class="form-select{% if form_errors.rol %} is-invalid{% endif %}" required aria-invalid="{% if form_errors.rol %}true{% else %}false{% endif %}">
+                            <option value="cuidadora" {% if form_data.rol == 'cuidadora' %}selected{% endif %}>Cuidadora</option>
+                            <option value="admin" {% if form_data.rol == 'admin' %}selected{% endif %}>Administrador</option>
                         </select>
+                        {% if form_errors.rol %}<div class="required-field-warning">{{ form_errors.rol }}</div>{% endif %}
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label" for="usuario-aula">Aula asignada</label>
-                        <select id="usuario-aula" name="aula" class="form-select">
-                            <option value="">Sin aula asignada</option>
+                        <label class="form-label" for="usuario-aula">Aula de referencia <span class="text-danger">*</span></label>
+                        <select id="usuario-aula" name="aula" class="form-select{% if form_errors.aula %} is-invalid{% endif %}" {% if form_data.rol == 'cuidadora' %}required{% else %}disabled{% endif %} aria-invalid="{% if form_errors.aula %}true{% else %}false{% endif %}">
+                            <option value="" {% if not form_data.aula_id %}selected{% endif %}>{% if form_data.rol == 'admin' %}No aplica para administradores{% else %}Selecciona un aula{% endif %}</option>
                             {% for aula in aulas %}
-                                <option value="{{ aula.id }}" {% if usuario.aula_id == aula.id %}selected{% endif %}>{{ aula.nombre }}</option>
+                                <option value="{{ aula.id }}" {% if form_data.aula_id == aula.id|stringformat:"s" %}selected{% endif %}>{{ aula.nombre }}</option>
                             {% endfor %}
                         </select>
-                        <small class="text-muted">Este dato organiza la asignación y no limita el acceso a otras aulas.</small>
+                        {% if form_errors.aula %}<div class="required-field-warning">{{ form_errors.aula }}</div>{% endif %}
+                        <small id="usuario-aula-ayuda" class="text-muted">Aula de referencia; las cuidadoras tienen acceso a todas las aulas.</small>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Teléfono</label>
-                        <input type="tel" name="telefono" value="{{ usuario.telefono|default:'' }}" class="form-control" inputmode="numeric" maxlength="9" pattern="[0-9]{0,9}" title="Ingrese solo números, con un máximo de 9 dígitos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 9)">
+                        <label class="form-label" for="usuario-telefono">Teléfono <span class="text-danger">*</span></label>
+                        <input id="usuario-telefono" type="tel" name="telefono" value="{{ form_data.telefono }}" class="form-control{% if form_errors.telefono %} is-invalid{% endif %}" inputmode="numeric" minlength="9" maxlength="9" pattern="[0-9]{9}" title="Ingrese exactamente 9 dígitos numéricos." oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 9)" required aria-invalid="{% if form_errors.telefono %}true{% else %}false{% endif %}">
+                        {% if form_errors.telefono %}<div class="required-field-warning">{{ form_errors.telefono }}</div>{% endif %}
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Nueva contraseña (opcional)</label>
-                        <input type="password" name="password" class="form-control" minlength="8">
-                        <small class="text-muted">Si la dejas en blanco, se conserva la actual. Mínimo 8 caracteres.</small>
+                        <label class="form-label" for="usuario-password">Nueva contraseña <span class="text-danger">*</span></label>
+                        <input id="usuario-password" type="password" name="password" class="form-control{% if form_errors.password %} is-invalid{% endif %}" minlength="8" required aria-invalid="{% if form_errors.password %}true{% else %}false{% endif %}">
+                        {% if form_errors.password %}<div class="required-field-warning">{{ form_errors.password }}</div>{% endif %}
+                        <small class="text-muted">Obligatoria al editar el usuario. Mínimo 8 caracteres.</small>
                     </div>
 
                     <div class="d-flex justify-content-between">
@@ -63,4 +79,29 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const rolUsuario = document.getElementById('usuario-rol');
+    const aulaUsuario = document.getElementById('usuario-aula');
+    const aulaAyuda = document.getElementById('usuario-aula-ayuda');
+    const opcionAulaVacia = aulaUsuario.querySelector('option[value=""]');
+
+    function actualizarRequerimientoAula() {
+        const esCuidadora = rolUsuario.value === 'cuidadora';
+        aulaUsuario.required = esCuidadora;
+        aulaUsuario.disabled = !esCuidadora;
+        aulaAyuda.textContent = esCuidadora
+            ? 'Aula de referencia; las cuidadoras tienen acceso a todas las aulas.'
+            : 'No aplica para administradores.';
+        opcionAulaVacia.textContent = esCuidadora
+            ? 'Selecciona un aula'
+            : 'No aplica para administradores';
+        if (!esCuidadora) aulaUsuario.value = '';
+    }
+
+    rolUsuario.addEventListener('change', actualizarRequerimientoAula);
+    actualizarRequerimientoAula();
+</script>
 {% endblock %}

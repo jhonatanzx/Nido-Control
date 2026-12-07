@@ -30,7 +30,7 @@
                         <div class="col-md-6 mb-3">
                             <label for="id_fecha_nacimiento" class="form-label">Fecha de Nacimiento</label>
                             <input type="date" class="form-control" id="id_fecha_nacimiento" name="fecha_nacimiento" min="{{ fecha_minima }}" max="{{ fecha_maxima }}">
-                            <div id="advertencia-edad-nino" class="text-danger small mt-1 d-none" role="alert">
+                            <div id="advertencia-edad-nino" class="required-field-warning text-danger small mt-1 d-none" role="alert">
                                 La edad del niño no puede superar los 5 años.
                             </div>
                         </div>
@@ -212,10 +212,20 @@
                         <button type="submit" class="btn btn-primary">
                             <i class="bi bi-save"></i> Guardar
                         </button>
+                        <button
+                            type="submit"
+                            class="btn btn-outline-primary"
+                            formaction="{% url 'imprimir_ficha_inscripcion' %}"
+                            formtarget="_blank"
+                            formnovalidate
+                        >
+                            <i class="bi bi-printer"></i> Imprimir ficha
+                        </button>
                         <a id="cancelar-formulario-nino" href="{% url 'lista_ninos' %}" class="btn btn-secondary">
                             <i class="bi bi-arrow-left"></i> Cancelar
                         </a>
                     </div>
+                    <small class="form-text text-muted d-block mt-2">La ficha PDF se abrirá en otra pestaña con los datos ingresados; esto no guarda la matrícula.</small>
                 </form>
             </div>
         </div>

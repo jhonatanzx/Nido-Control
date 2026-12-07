@@ -13,6 +13,7 @@ urlpatterns = [
     # Niños
     path('ninos/', views.lista_ninos, name='lista_ninos'),
     path('ninos/registrar/', views.registrar_nino, name='registrar_nino'),
+    path('ninos/ficha-inscripcion/imprimir/', views.imprimir_ficha_inscripcion, name='imprimir_ficha_inscripcion'),
     path('ninos/<int:nino_id>/', views.detalle_nino, name='detalle_nino'),
     path('ninos/<int:nino_id>/editar/', views.editar_nino, name='editar_nino'),
     path('ninos/<int:nino_id>/estado/', views.cambiar_estado_nino, name='cambiar_estado_nino'),
